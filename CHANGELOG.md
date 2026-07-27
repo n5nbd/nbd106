@@ -9,7 +9,7 @@ First non-alpha software baseline.
 - Six persisted UI themes are available across CYD and web.
 - Wi-Fi configuration and web-server control remain on the CYD; the web displays network status.
 - Memory browsing/editing, tag filtering, source selection, frequency/mode controls, A/B VFO state, CAT controls, brightness, audio controls, and scan dwell configuration are present.
-- This release is the feature-complete pre-radio baseline. Further changes are expected to be hardware-validation fixes and usability polish once a G106 is available.
+- This release is the feature-complete pre-radio baseline. Further changes are expected to be hardware-validation fixes and usability polish once the G106 cable is available.
 
 ## v080
 
