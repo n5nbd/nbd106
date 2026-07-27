@@ -1,0 +1,628 @@
+#include "nbd_ui.h"
+
+namespace nbd {
+
+namespace {
+constexpr int16_t W = board::SCREEN_WIDTH;
+constexpr int16_t H = board::SCREEN_HEIGHT;
+
+constexpr NbdUi::Rect BACK_RECT{0, 0, 42, 32};
+constexpr NbdUi::Rect OPERATE_FREQ{0, 32, W, 50};
+constexpr NbdUi::Rect OPERATE_MODE{0, 82, W, 32};
+constexpr NbdUi::Rect OPERATE_MEMORY{0, 114, W, 70};
+constexpr NbdUi::Rect OPERATE_PREV{12, 191, 88, 44};
+constexpr NbdUi::Rect OPERATE_NEXT{140, 191, 88, 44};
+constexpr NbdUi::Rect OPERATE_MEM_BTN{6, 244, 72, 68};
+constexpr NbdUi::Rect OPERATE_AUDIO_BTN{84, 244, 72, 68};
+constexpr NbdUi::Rect OPERATE_SETTINGS_BTN{162, 244, 72, 68};
+
+constexpr int MEM_TOP = 70;
+constexpr int MEM_ROW_H = 61;
+
+constexpr int MODE_TOP = 58;
+constexpr int MODE_W = 106;
+constexpr int MODE_H = 66;
+constexpr int MODE_GAP_X = 10;
+constexpr int MODE_GAP_Y = 12;
+
+constexpr int KEYPAD_TOP = 94;
+constexpr int KEY_H = 48;
+
+constexpr uint32_t MIN_TUNE_HZ = 1;
+}
+
+NbdUi::NbdUi(TFT_eSPI& display, NbdTouch& touch)
+  : tft_(display), touch_(touch) {}
+
+void NbdUi::begin() {
+  draw();
+}
+
+void NbdUi::tick() {
+  pollTouch();
+  handlePendingSingleTap();
+}
+
+void NbdUi::pollTouch() {
+  bool nowTouched = touch_.touched();
+
+  if (nowTouched) {
+    int16_t rx = 0;
+    int16_t ry = 0;
+    if (!touch_.readRaw(rx, ry)) return;
+
+    rawX_ = rx;
+    rawY_ = ry;
+
+    int mappedX = map(rawX_, board::TOUCH_X_MIN, board::TOUCH_X_MAX, 0, W - 1);
+    int mappedY = map(rawY_, board::TOUCH_Y_MIN, board::TOUCH_Y_MAX, 0, H - 1);
+    touchX_ = constrain(mappedX, 0, W - 1);
+    touchY_ = constrain(mappedY, 0, H - 1);
+
+    if (!wasTouched_) {
+      wasTouched_ = true;
+      touchStartedAt_ = millis();
+    }
+    return;
+  }
+
+  if (wasTouched_) {
+    uint32_t heldMs = millis() - touchStartedAt_;
+    wasTouched_ = false;
+
+    Serial.printf("[touch] raw=(%d,%d) screen=(%d,%d) held=%lums\n",
+                  rawX_, rawY_, touchX_, touchY_,
+                  static_cast<unsigned long>(heldMs));
+
+    handleTap(touchX_, touchY_, heldMs);
+  }
+}
+
+void NbdUi::handlePendingSingleTap() {
+  if (pendingMemory_ < 0) return;
+  if (millis() - pendingMemoryAt_ < DOUBLE_TAP_MS) return;
+
+  int index = pendingMemory_;
+  pendingMemory_ = -1;
+  openMemory(index);
+}
+
+void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
+  if (screen_ != Screen::Operate && BACK_RECT.contains(x, y)) {
+    pendingMemory_ = -1;
+    goBack();
+    return;
+  }
+
+  switch (screen_) {
+    case Screen::Operate:
+      if (OPERATE_FREQ.contains(x, y)) {
+        freqEntry_ = String(state_.frequencyHz);
+        entryError_ = false;
+        go(Screen::Frequency);
+      } else if (OPERATE_MODE.contains(x, y)) {
+        go(Screen::Mode);
+      } else if (OPERATE_MEMORY.contains(x, y)) {
+        openMemory(state_.activeMemory);
+      } else if (OPERATE_PREV.contains(x, y)) {
+        int n = (state_.activeMemory - 1 + MEMORY_COUNT) % MEMORY_COUNT;
+        loadMemory(n);
+      } else if (OPERATE_NEXT.contains(x, y)) {
+        int n = (state_.activeMemory + 1) % MEMORY_COUNT;
+        loadMemory(n);
+      } else if (OPERATE_MEM_BTN.contains(x, y)) {
+        go(Screen::Memories);
+      } else if (OPERATE_AUDIO_BTN.contains(x, y)) {
+        go(Screen::Audio);
+      } else if (OPERATE_SETTINGS_BTN.contains(x, y)) {
+        go(Screen::Settings);
+      }
+      break;
+
+    case Screen::Frequency: {
+      if (y >= KEYPAD_TOP && y < KEYPAD_TOP + KEY_H * 4) {
+        int col = x / 80;
+        int rowIndex = (y - KEYPAD_TOP) / KEY_H;
+        const char* keys[4][3] = {
+          {"1","2","3"},
+          {"4","5","6"},
+          {"7","8","9"},
+          {"<","0","."}
+        };
+        String k = keys[rowIndex][col];
+
+        if (k == "<") {
+          if (heldMs >= 650) {
+            freqEntry_ = "";
+          } else if (freqEntry_.length()) {
+            freqEntry_.remove(freqEntry_.length() - 1);
+          }
+        } else if (k == ".") {
+          if (freqEntry_.indexOf('.') < 0 && freqEntry_.length() < 11) {
+            freqEntry_ += '.';
+          }
+        } else if (freqEntry_.length() < 11) {
+          freqEntry_ += k;
+        }
+        entryError_ = false;
+        drawFrequency();
+      } else if (y >= 286) {
+        if (x < 150) {
+          go(Screen::Operate);
+        } else {
+          uint32_t hz = parseEntryHz();
+          if (hz >= MIN_TUNE_HZ) {
+            state_.frequencyHz = hz;
+            state_.activeMemory = -1;
+            go(Screen::Operate);
+          } else {
+            entryError_ = true;
+            drawFrequency();
+          }
+        }
+      }
+      break;
+    }
+
+    case Screen::Memories: {
+      int index = memoryRowAt(y);
+      if (index >= 0) memoryRowTap(index);
+      break;
+    }
+
+    case Screen::MemoryDetail:
+      if (y >= 270) {
+        loadMemory(detailMemory_);
+      }
+      break;
+
+    case Screen::Mode: {
+      int index = modeAt(x, y);
+      if (index >= 0) {
+        static const G106Mode modes[6] = {
+          G106Mode::LSB, G106Mode::USB,
+          G106Mode::LSB_D, G106Mode::USB_D,
+          G106Mode::AM, G106Mode::CW
+        };
+        state_.mode = modes[index];
+        go(Screen::Operate);
+      }
+      break;
+    }
+
+    case Screen::Audio:
+      if (y >= 62 && y < 112) {
+        if (x < 60) state_.volume = max(0, state_.volume - 5);
+        else if (x > 180) state_.volume = min(100, state_.volume + 5);
+      } else if (y >= 118 && y < 162) {
+        state_.muted = !state_.muted;
+      } else if (y >= 170 && y < 214) {
+        if (x < 60) state_.rfGain = max(0, state_.rfGain - 5);
+        else if (x > 180) state_.rfGain = min(100, state_.rfGain + 5);
+      } else if (y >= 222 && y < 266) {
+        if (x < 60) state_.squelch = max(0, state_.squelch - 5);
+        else if (x > 180) state_.squelch = min(100, state_.squelch + 5);
+      } else if (y >= 276) {
+        go(Screen::Operate);
+        return;
+      }
+      drawAudio();
+      break;
+
+    case Screen::Settings: {
+      int rowIndex = (y - 44) / 42;
+      if (y < 44) break;
+      if (rowIndex == 5) {
+        go(Screen::About);
+      } else if (rowIndex >= 0 && rowIndex <= 4) {
+        static const char* names[] = {
+          "Theme", "Brightness", "Wi-Fi", "Web Interface", "G106 Connection"
+        };
+        placeholderTitle_ = names[rowIndex];
+        go(Screen::Placeholder);
+      }
+      break;
+    }
+
+    case Screen::About:
+      break;
+
+    case Screen::Placeholder:
+      break;
+  }
+}
+
+void NbdUi::goBack() {
+  if (screen_ == Screen::MemoryDetail) {
+    go(detailReturn_);
+  } else if (screen_ == Screen::About || screen_ == Screen::Placeholder) {
+    go(Screen::Settings);
+  } else {
+    go(Screen::Operate);
+  }
+}
+
+void NbdUi::go(Screen screen) {
+  screen_ = screen;
+  draw();
+}
+
+void NbdUi::loadMemory(int index) {
+  if (index < 0 || index >= MEMORY_COUNT) return;
+  const Memory& m = memories_[index];
+  state_.frequencyHz = m.frequencyHz;
+  state_.mode = m.mode;
+  state_.activeMemory = index;
+  pendingMemory_ = -1;
+
+  Serial.printf("[memory] LOAD %d: %s %s %lu Hz\n",
+                index, m.name, modeLabel(m.mode),
+                static_cast<unsigned long>(m.frequencyHz));
+  go(Screen::Operate);
+}
+
+void NbdUi::openMemory(int index) {
+  if (index < 0 || index >= MEMORY_COUNT) return;
+  detailMemory_ = index;
+  detailReturn_ = (screen_ == Screen::Memories) ? Screen::Memories : Screen::Operate;
+  go(Screen::MemoryDetail);
+}
+
+void NbdUi::memoryRowTap(int index) {
+  uint32_t now = millis();
+
+  if (pendingMemory_ == index && now - pendingMemoryAt_ <= DOUBLE_TAP_MS) {
+    pendingMemory_ = -1;
+    loadMemory(index);
+    return;
+  }
+
+  pendingMemory_ = index;
+  pendingMemoryAt_ = now;
+}
+
+void NbdUi::draw() {
+  switch (screen_) {
+    case Screen::Operate:      drawOperate(); break;
+    case Screen::Frequency:    drawFrequency(); break;
+    case Screen::Memories:     drawMemories(); break;
+    case Screen::MemoryDetail: drawMemoryDetail(); break;
+    case Screen::Mode:         drawMode(); break;
+    case Screen::Audio:        drawAudio(); break;
+    case Screen::Settings:     drawSettings(); break;
+    case Screen::About:        drawAbout(); break;
+    case Screen::Placeholder:  drawPlaceholder(); break;
+  }
+}
+
+void NbdUi::clear() {
+  tft_.fillScreen(theme_.colors.background);
+}
+
+void NbdUi::text(const String& s, int16_t x, int16_t y, uint8_t font, uint16_t color, uint8_t datum) {
+  tft_.setTextDatum(datum);
+  tft_.setTextFont(font);
+  tft_.setTextColor(color, theme_.colors.background);
+  tft_.drawString(s, x, y);
+}
+
+void NbdUi::header(const char* title, bool back) {
+  if (back) backButton();
+  text(title, W / 2, 16, theme_.fonts.title, theme_.colors.primary, MC_DATUM);
+  separator(32);
+}
+
+void NbdUi::backButton() {
+  text("<", 14, 16, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+}
+
+void NbdUi::separator(int16_t y) {
+  tft_.drawFastHLine(0, y, W, theme_.colors.primaryDim);
+}
+
+void NbdUi::button(const Rect& r, const char* label, bool filled, bool error) {
+  uint16_t accent = error ? theme_.colors.error : theme_.colors.primary;
+  uint16_t bg = filled ? accent : theme_.colors.background;
+  uint16_t fg = filled ? theme_.colors.inverseText : accent;
+
+  if (filled) {
+    tft_.fillRoundRect(r.x, r.y, r.w, r.h, theme_.metrics.cornerRadius, bg);
+  } else {
+    tft_.drawRoundRect(r.x, r.y, r.w, r.h, theme_.metrics.cornerRadius, accent);
+    if (theme_.metrics.borderWidth > 1) {
+      tft_.drawRoundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, max(1, theme_.metrics.cornerRadius - 1), accent);
+    }
+  }
+
+  tft_.setTextDatum(MC_DATUM);
+  tft_.setTextFont(theme_.fonts.button);
+  tft_.setTextColor(fg, bg);
+  tft_.drawString(label, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+void NbdUi::row(const Rect& r, const char* label, const char* value) {
+  tft_.drawFastHLine(r.x, r.y + r.h - 1, r.w, theme_.colors.primaryDim);
+  text(label, r.x + 8, r.y + r.h / 2, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
+  if (value) {
+    text(value, r.x + r.w - 8, r.y + r.h / 2, theme_.fonts.small, theme_.colors.textDim, MR_DATUM);
+  }
+}
+
+String NbdUi::formatHz(uint32_t hz) const {
+  String s = String(hz);
+  for (int i = s.length() - 3; i > 0; i -= 3) {
+    s = s.substring(0, i) + "." + s.substring(i);
+  }
+  return s;
+}
+
+String NbdUi::formatEntry() const {
+  if (freqEntry_.length() == 0) return "_";
+  if (freqEntry_.indexOf('.') >= 0) return freqEntry_;
+
+  String s = freqEntry_;
+  for (int i = s.length() - 3; i > 0; i -= 3) {
+    s = s.substring(0, i) + "." + s.substring(i);
+  }
+  return s;
+}
+
+uint32_t NbdUi::parseEntryHz() const {
+  if (freqEntry_.length() == 0) return 0;
+
+  if (freqEntry_.indexOf('.') >= 0) {
+    double mhz = freqEntry_.toDouble();
+    if (mhz <= 0) return 0;
+    return static_cast<uint32_t>(mhz * 1000000.0 + 0.5);
+  }
+
+  return static_cast<uint32_t>(strtoul(freqEntry_.c_str(), nullptr, 10));
+}
+
+void NbdUi::drawOperate() {
+  clear();
+
+  text("NBD106", 8, 14, theme_.fonts.title, theme_.colors.primary, ML_DATUM);
+  text(state_.g106Connected ? "G106 OK" : "G106 --", W - 8, 14, theme_.fonts.small,
+       state_.g106Connected ? theme_.colors.primary : theme_.colors.textDim, MR_DATUM);
+  separator(28);
+
+  text(formatHz(state_.frequencyHz), W / 2, 61,
+       theme_.fonts.frequency, theme_.colors.primary, MC_DATUM);
+
+  text(modeLabel(state_.mode), W / 2, 96,
+       theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+
+  separator(114);
+
+  if (state_.activeMemory >= 0 && state_.activeMemory < MEMORY_COUNT) {
+    const Memory& m = memories_[state_.activeMemory];
+    text(m.name, 10, 135, theme_.fonts.heading, theme_.colors.primary, ML_DATUM);
+    text(m.tags, 10, 164, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+    if (m.favorite) {
+      text("*", W - 18, 150, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+    }
+  } else {
+    text("VFO", 10, 143, theme_.fonts.heading, theme_.colors.primary, ML_DATUM);
+    text("Direct frequency", 10, 169, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  }
+
+  button(OPERATE_PREV, "< PREV", false);
+  button(OPERATE_NEXT, "NEXT >", false);
+
+  button(OPERATE_MEM_BTN, "MEM", false);
+  button(OPERATE_AUDIO_BTN, "AUDIO", false);
+  button(OPERATE_SETTINGS_BTN, "SET", false);
+}
+
+void NbdUi::drawFrequency() {
+  clear();
+  header("FREQUENCY");
+
+  uint16_t entryColor = entryError_ ? theme_.colors.error : theme_.colors.primary;
+  text(formatEntry(), W / 2, 62, theme_.fonts.frequency, entryColor, MC_DATUM);
+
+  const char* keys[4][3] = {
+    {"1","2","3"},
+    {"4","5","6"},
+    {"7","8","9"},
+    {"<","0","."}
+  };
+
+  for (int r = 0; r < 4; ++r) {
+    for (int c = 0; c < 3; ++c) {
+      Rect key{static_cast<int16_t>(c * 80 + 2),
+               static_cast<int16_t>(KEYPAD_TOP + r * KEY_H + 2),
+               76, 44};
+      button(key, keys[r][c], false);
+    }
+  }
+
+  button(Rect{4, 288, 142, 28}, "CANCEL", false);
+  button(Rect{150, 288, 86, 28}, "SET", true, entryError_);
+}
+
+int NbdUi::memoryRowAt(int16_t y) const {
+  if (y < MEM_TOP) return -1;
+  int idx = (y - MEM_TOP) / MEM_ROW_H;
+  if (idx < 0 || idx >= MEMORY_COUNT) return -1;
+  return idx;
+}
+
+void NbdUi::drawMemories() {
+  clear();
+  header("MEMORIES");
+
+  button(Rect{6, 38, 68, 26}, "ALL", true);
+  button(Rect{86, 38, 68, 26}, "*", false);
+  button(Rect{166, 38, 68, 26}, "TAGS", false);
+
+  for (int i = 0; i < MEMORY_COUNT; ++i) {
+    const int y = MEM_TOP + i * MEM_ROW_H;
+    const Memory& m = memories_[i];
+    bool active = (state_.activeMemory == i);
+
+    if (active) {
+      tft_.fillRect(0, y, W, MEM_ROW_H - 1, theme_.colors.primary);
+    }
+
+    uint16_t primary = active ? theme_.colors.inverseText : theme_.colors.primary;
+    uint16_t dim = active ? theme_.colors.inverseText : theme_.colors.textDim;
+    uint16_t bg = active ? theme_.colors.primary : theme_.colors.background;
+
+    tft_.setTextColor(primary, bg);
+    tft_.setTextFont(theme_.fonts.body);
+    tft_.setTextDatum(TL_DATUM);
+    tft_.drawString(formatHz(m.frequencyHz), 8, y + 6);
+
+    tft_.setTextDatum(TR_DATUM);
+    tft_.drawString(modeLabel(m.mode), W - 8, y + 6);
+
+    tft_.setTextDatum(TL_DATUM);
+    tft_.drawString(m.name, 8, y + 27);
+
+    tft_.setTextFont(theme_.fonts.small);
+    tft_.setTextColor(dim, bg);
+    tft_.drawString(m.tags, 8, y + 45);
+
+    if (!active) {
+      tft_.drawFastHLine(0, y + MEM_ROW_H - 1, W, theme_.colors.primaryDim);
+    }
+  }
+}
+
+void NbdUi::drawMemoryDetail() {
+  clear();
+  header("MEMORY DETAIL");
+
+  const Memory& m = memories_[detailMemory_];
+
+  text(formatHz(m.frequencyHz), W / 2, 63, theme_.fonts.frequency, theme_.colors.primary, MC_DATUM);
+  text(modeLabel(m.mode), W / 2, 93, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+
+  text(m.name, 10, 126, theme_.fonts.heading, theme_.colors.primary, ML_DATUM);
+  text(m.tags, 10, 154, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+
+  text("NOTES", 10, 186, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+
+  // Simple manual wrapping for the bootstrap screen.
+  String notes = m.notes;
+  int line = 0;
+  while (notes.length() && line < 3) {
+    int cut = min(30, static_cast<int>(notes.length()));
+    if (cut < static_cast<int>(notes.length())) {
+      int space = notes.lastIndexOf(' ', cut);
+      if (space > 10) cut = space;
+    }
+    String part = notes.substring(0, cut);
+    notes = notes.substring(cut);
+    notes.trim();
+    text(part, 10, 207 + line * 20, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+    ++line;
+  }
+
+  button(Rect{10, 274, 220, 38}, "LOAD", true);
+}
+
+int NbdUi::modeAt(int16_t x, int16_t y) const {
+  if (y < MODE_TOP) return -1;
+  for (int r = 0; r < 3; ++r) {
+    for (int c = 0; c < 2; ++c) {
+      Rect rect{
+        static_cast<int16_t>(9 + c * (MODE_W + MODE_GAP_X)),
+        static_cast<int16_t>(MODE_TOP + r * (MODE_H + MODE_GAP_Y)),
+        MODE_W,
+        MODE_H
+      };
+      if (rect.contains(x, y)) return r * 2 + c;
+    }
+  }
+  return -1;
+}
+
+void NbdUi::drawMode() {
+  clear();
+  header("MODE");
+
+  const G106Mode modes[6] = {
+    G106Mode::LSB, G106Mode::USB,
+    G106Mode::LSB_D, G106Mode::USB_D,
+    G106Mode::AM, G106Mode::CW
+  };
+
+  for (int r = 0; r < 3; ++r) {
+    for (int c = 0; c < 2; ++c) {
+      int idx = r * 2 + c;
+      Rect rect{
+        static_cast<int16_t>(9 + c * (MODE_W + MODE_GAP_X)),
+        static_cast<int16_t>(MODE_TOP + r * (MODE_H + MODE_GAP_Y)),
+        MODE_W,
+        MODE_H
+      };
+      button(rect, modeLabel(modes[idx]), state_.mode == modes[idx]);
+    }
+  }
+}
+
+void NbdUi::drawAudio() {
+  clear();
+  header("AUDIO");
+
+  text("VOLUME", 12, 50, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  button(Rect{8, 64, 44, 42}, "-", false);
+  text(String(state_.volume), W / 2, 85, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+  button(Rect{188, 64, 44, 42}, "+", false);
+
+  button(Rect{50, 120, 140, 38}, state_.muted ? "MUTED" : "MUTE", state_.muted);
+
+  text("RF GAIN", 12, 170, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  button(Rect{8, 176, 44, 36}, "-", false);
+  text(String(state_.rfGain), W / 2, 194, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
+  button(Rect{188, 176, 44, 36}, "+", false);
+
+  text("SQUELCH", 12, 222, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  button(Rect{8, 228, 44, 36}, "-", false);
+  text(String(state_.squelch), W / 2, 246, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
+  button(Rect{188, 228, 44, 36}, "+", false);
+
+  button(Rect{10, 278, 220, 34}, "DONE", true);
+}
+
+void NbdUi::drawSettings() {
+  clear();
+  header("SETTINGS");
+
+  row(Rect{0, 44, W, 42}, "Theme", theme_.name);
+  row(Rect{0, 86, W, 42}, "Brightness", "100%");
+  row(Rect{0, 128, W, 42}, "Wi-Fi", "Not configured");
+  row(Rect{0, 170, W, 42}, "Web Interface", "Planned");
+  row(Rect{0, 212, W, 42}, "G106 Connection", "P3 / 19200");
+  row(Rect{0, 254, W, 42}, "About", ">");
+}
+
+void NbdUi::drawAbout() {
+  clear();
+  header("ABOUT");
+
+  text("NBD106", W / 2, 60, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+  text("G106 Radio Controller", W / 2, 86, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+
+  text("Firmware  0.0.7-dev", 12, 120, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+  text("Hardware  CYD", 12, 142, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+
+  text("Designed by", W / 2, 184, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text("Mark Zimmerman", W / 2, 207, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
+
+  text("Software developed with", W / 2, 245, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text("OpenAI / ChatGPT", W / 2, 267, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
+}
+
+void NbdUi::drawPlaceholder() {
+  clear();
+  header(placeholderTitle_.c_str());
+  text("This setting is intentionally", W / 2, 115, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text("a stub in the UI bootstrap.", W / 2, 140, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text("No radio command sent.", W / 2, 185, theme_.fonts.small, theme_.colors.primary, MC_DATUM);
+}
+
+} // namespace nbd

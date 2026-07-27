@@ -1,0 +1,48 @@
+#pragma once
+
+#include <Arduino.h>
+#include <vector>
+#include "nbd_model.h"
+
+namespace nbd {
+
+// Persistent, UI-independent memory database.
+//
+// Memory records live on the CYD SD card in /nbd106/memories.json.  NVS is
+// intentionally reserved for small device settings (theme, Wi-Fi, touch, ...).
+// The touchscreen and future web interface both operate on this same store.
+class MemoryStore {
+public:
+  static constexpr uint16_t SCHEMA_VERSION = 2;
+  static constexpr const char* DIRECTORY = "/nbd106";
+  static constexpr const char* DATABASE_PATH = "/nbd106/memories.json";
+
+  bool begin();
+
+  size_t count() const { return memories_.size(); }
+  const Memory* get(size_t index) const;
+  Memory* getMutable(size_t index);
+
+  bool append(const Memory& memory);
+  bool update(size_t index, const Memory& memory);
+  bool erase(size_t index);
+  bool move(size_t from, size_t to);
+  bool save();
+  bool restoreDefaults();
+  int findByFrequency(uint32_t frequencyHz) const;
+
+  bool storageReady() const { return storageReady_; }
+  const char* databasePath() const { return DATABASE_PATH; }
+
+private:
+  std::vector<Memory> memories_;
+  uint32_t nextId_ = 1;
+  bool storageReady_ = false;
+
+  void loadDefaults();
+  bool mountSd();
+  bool loadFromSd();
+  bool writeJson(const char* path);
+};
+
+} // namespace nbd

@@ -1,0 +1,121 @@
+#pragma once
+
+#include <Arduino.h>
+#include <TFT_eSPI.h>
+#include "nbd_touch.h"
+#include "nbd_touch_cal.h"
+#include "nbd_board.h"
+#include "nbd_model.h"
+#include "nbd_theme.h"
+
+namespace nbd {
+
+class NbdUi {
+public:
+  struct Rect {
+    int16_t x, y, w, h;
+    bool contains(int16_t px, int16_t py) const {
+      return px >= x && py >= y && px < (x + w) && py < (y + h);
+    }
+  };
+
+  NbdUi(TFT_eSPI& display, NbdTouch& touch);
+  void begin();
+  void tick();
+
+private:
+  enum class Screen : uint8_t {
+    Operate,
+    Frequency,
+    Memories,
+    MemoryDetail,
+    Mode,
+    Audio,
+    Settings,
+    About,
+    Placeholder,
+    TouchCalibration
+  };
+
+  TFT_eSPI& tft_;
+  NbdTouch& touch_;
+  const Theme& theme_ = NBD_AMBER;
+  AppState state_;
+  Screen screen_ = Screen::Operate;
+  Screen detailReturn_ = Screen::Operate;
+
+  TouchCalibration touchCal_;
+  TouchCalStore touchCalStore_;
+  bool calibrating_ = false;
+  int calStep_ = 0;
+  int16_t calRawX_[4] = {0,0,0,0};
+  int16_t calRawY_[4] = {0,0,0,0};
+
+  static constexpr int MEMORY_COUNT = 4;
+  Memory memories_[MEMORY_COUNT] = {
+    {14074000, G106Mode::USB_D, "FT8 CALLING", "#FT8  #20M", "Standard 20 meter FT8 calling frequency.", true},
+    { 7074000, G106Mode::USB_D, "FT8 CALLING", "#FT8  #40M", "Standard 40 meter FT8 calling frequency.", true},
+    {14230000, G106Mode::USB,   "SSTV",        "#SSTV  #20M", "Common 20 meter SSTV activity frequency.", false},
+    {10000000, G106Mode::AM,    "WWV",         "#TIME  #SWL", "WWV time and frequency standard.", true}
+  };
+
+  int detailMemory_ = 0;
+  int pendingMemory_ = -1;
+  uint32_t pendingMemoryAt_ = 0;
+  static constexpr uint32_t DOUBLE_TAP_MS = 280;
+
+  bool wasTouched_ = false;
+  uint32_t touchStartedAt_ = 0;
+  int16_t touchX_ = 0;
+  int16_t touchY_ = 0;
+  int16_t rawX_ = 0;
+  int16_t rawY_ = 0;
+
+  String freqEntry_;
+  bool entryError_ = false;
+  String placeholderTitle_;
+
+  void pollTouch();
+  void handleTap(int16_t x, int16_t y, uint32_t heldMs);
+  void handlePendingSingleTap();
+  void goBack();
+
+  void beginTouchCalibration();
+  void recordCalibrationPoint(int16_t rawX, int16_t rawY);
+  void finishTouchCalibration();
+  void mapTouch(int16_t rawX, int16_t rawY, int16_t& x, int16_t& y) const;
+
+  void draw();
+  void drawOperate();
+  void drawFrequency();
+  void drawMemories();
+  void drawMemoryDetail();
+  void drawMode();
+  void drawAudio();
+  void drawSettings();
+  void drawAbout();
+  void drawPlaceholder();
+  void drawTouchCalibration();
+
+  void clear();
+  void header(const char* title, bool back = true);
+  void text(const String& s, int16_t x, int16_t y, uint8_t font, uint16_t color, uint8_t datum = TL_DATUM);
+  void button(const Rect& r, const char* label, bool filled = false, bool error = false);
+  void row(const Rect& r, const char* label, const char* value = nullptr);
+  void backButton();
+  void separator(int16_t y);
+
+  void go(Screen screen);
+  void loadMemory(int index);
+  void openMemory(int index);
+  void memoryRowTap(int index);
+
+  String formatHz(uint32_t hz) const;
+  String formatEntry() const;
+  uint32_t parseEntryHz() const;
+
+  int memoryRowAt(int16_t y) const;
+  int modeAt(int16_t x, int16_t y) const;
+};
+
+} // namespace nbd

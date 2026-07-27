@@ -1,0 +1,173 @@
+# NBD106
+
+G106-specific touchscreen controller firmware for the standard ESP32-2432S028R "Cheap Yellow Display" (CYD).
+
+## Current bootstrap
+
+- Native 240x320 portrait UI
+- LCD forced to HSPI; touch controller uses its separate CYD VSPI wiring
+- Theme/style tokens from the first commit
+- Default NBD Amber theme: rich amber on black; red reserved for errors
+- G106-specific mode set: LSB, USB, LSB-D, USB-D, AM, CW
+- Fake operating state for UI development
+- Frequency keypad
+- Memory list and detail view
+  - single tap: inspect after the double-tap window
+  - double tap: load immediately
+- Audio convenience page
+- Settings shell
+- About page
+- Direct XPT2046 touch driver; no external touch-library API dependency
+- G106 UART initialized at 19200 8N1 on CYD P3 GPIO35 RX / GPIO22 TX
+- No G106 polling or commands yet
+
+## Commands
+
+Build:
+
+    ./tools/build.sh
+
+Find stable serial IDs:
+
+    ./tools/ports.sh
+
+Upload (auto-detects a single CH340-family CYD):
+
+    ./tools/upload.sh
+
+Monitor:
+
+    ./tools/monitor.sh
+
+If more than one CH340-family device is attached, pass the stable `/dev/serial/by-id/...` path as the first argument to upload.sh or monitor.sh.
+
+## v003 diagnostic
+
+- Explicit TFT RGB order correction for the blue-for-amber symptom
+- Startup rotation sweep 0 -> 1 -> 2 -> 3
+- Full-screen clear on every diagnostic frame
+- Serial reports width/height for every rotation
+- Final UI still lands on rotation 0 until the correct physical orientation is confirmed
+
+## v004 hardware baseline
+
+Confirmed on the development CYD:
+- TFT rotation: 1
+- RGB color order correction enabled
+- full-screen clear works
+- default theme remains NBD Amber
+- dim amber token warmed slightly to remove green cast in small tag text
+- raw + mapped touch coordinates remain logged for touch calibration
+- no G106 CAT commands are sent yet
+
+## v005 geometry correction
+
+The development CYD visually requires TFT rotation 1, but with the previous
+native geometry declaration TFT_eSPI exposed a 320x240 logical canvas. The UI
+was therefore clipped at y=239.
+
+v005 declares the panel/controller baseline as 320x240. Rotation 1 should now
+produce the intended 240x320 logical portrait canvas without changing any UI
+layout coordinates.
+
+## v006 ILI9341_2 diagnostic
+
+v005 demonstrated that changing TFT_WIDTH/TFT_HEIGHT does not solve the
+ILI9341 rotation canvas. v006 switches to TFT_eSPI's alternative
+ILI9341_2_DRIVER and enables panel inversion, then sweeps all four rotations.
+The goal is to find a rotation that is both physically upright on this CYD
+and exposes a 240x320 logical drawing canvas.
+
+## v007 development CYD baseline
+
+The current development CYD uses:
+- `ILI9341_2_DRIVER`
+- rotation 2
+- inversion enabled
+- BGR order for correct NBD Amber rendering
+
+This is intentionally a board-specific configuration. Future production
+hardware can get its own direct configuration rather than forcing a generic
+display abstraction into NBD106.
+
+## v008 touch calibration
+
+First boot presents four targets in this order:
+1. upper-left
+2. upper-right
+3. lower-right
+4. lower-left
+
+Touch and release each target. NBD106 determines raw-axis orientation,
+inversion, and usable min/max values, then stores the result in ESP32 NVS.
+
+To repeat calibration later:
+Settings -> Touch Calibration
+
+## v009 recovery and calibration behavior
+
+v009 automatically clears the bad calibration produced by v008 one time.
+After that, touch calibration is persistent again.
+
+Calibration point acceptance now requires:
+1. touch the displayed target
+2. release
+3. wait briefly for the next target to arm
+4. touch the next target
+
+The screen shows `Release... next point` while it is disarmed.
+
+Permanent recovery:
+hold the CYD's BOOT button while powering/resetting NBD106. Saved touch
+calibration is cleared and the calibration wizard will return.
+
+Update notes are now consolidated in the top-level `CHANGELOG.txt`.
+
+## v010 larger frequency readout
+
+Frequency is the primary visual and interactive object on NBD106. v010
+increases the frequency font from TFT_eSPI font 4 to font 6 and gives the
+readout additional vertical space. Mode is slightly reduced on the operating
+and memory-detail screens so the hierarchy remains frequency first.
+
+This larger target also leaves room for future per-digit tuning interaction.
+
+## v011 frequency typography
+
+The primary frequency readout now uses TFT_eSPI/Adafruit GFX
+`FreeMonoBold18pt7b`.
+
+Why:
+- built-in font 4 (26 px) was too small
+- built-in font 6 (48 px) was too large
+- 18 pt FreeMonoBold provides an intermediate heavy readout
+- monospaced digits make future per-digit touch tuning easier to align
+
+## v013 digit-switch frequency control
+
+The Operate screen now treats the frequency readout like a bank of classic
+radio digit/thumbwheel switches:
+
+    up triangle
+       digit
+    down triangle
+
+Only numeric columns get arrows; separators do not. Each arrow changes the
+local frequency by that digit's decimal place value. A touched column briefly
+fills amber with black text for visual press feedback.
+
+The center frequency readout remains a direct-entry target and opens the
+numeric keypad.
+
+This is UI-only behavior until G106 CAT control is connected.
+
+## v014 frequency switch bank
+
+The Operate screen now uses a small embedded digit-only bitmap face sized
+specifically for the 240-pixel display. `29.999.999` occupies approximately
+224 pixels, leaving a narrow margin while retaining the 1 Hz position.
+
+Each digit now sits in a faint rounded switch enclosure with closer up/down
+triangles, intentionally evoking classic VHF/UHF digit/thumbwheel controls.
+The dim control color is a darker true amber rather than the general dim-text
+theme token, because this development panel renders that token with a green cast.

@@ -1,0 +1,314 @@
+# NBD106 Changelog
+
+## v042
+- Hardened SD memory-database startup so existing user data is never replaced merely because parsing/opening fails.
+- Defaults are created automatically only when neither `memories.json` nor a recovery backup exists.
+- A valid `memories.bak` is recovered automatically if the primary is invalid or missing after an interrupted transactional save.
+- Invalid primary files are preserved as `memories.bad`, `memories.bad1`, etc. before a backup is restored.
+- If neither primary nor backup is usable, NBD106 boots with RAM defaults but leaves all SD database files untouched and logs `MEMORY DB ERROR`.
+- Successful saves now retain the previous known-good database as `memories.bak` instead of deleting the backup immediately.
+
+## v041
+- Moved the tag-filter AND/OR toggle into the top header row, opposite Back.
+- Changed the header Back arrow into a bordered button throughout the UI.
+- Rebalanced tag-filter CLEAR/APPLY/PREV/NEXT controls after moving AND/OR.
+
+## v038
+
+- Added a blinking insertion cursor to reusable on-screen-keyboard text fields.
+- Cursor is shown for memory name/tag editing and Wi-Fi password entry.
+- Long text remains tail-visible; the cursor tracks the actual insertion point so spaces are visible as gaps before the cursor.
+
+## v037
+- Suppress harmless ESP32 VFS errors during transactional memory saves by checking whether temporary/backup files exist before removing them.
+- Consolidate release notes into this single cumulative `CHANGELOG.md`; remove per-version changelog text files from release packages.
+- No changes to memory editor behavior, filters, touch, Wi-Fi, VFO, CAT, or themes.
+
+v036
+- Fix memory editor NAME/TAGS commit when leaving the OSK via Back as well as OK.
+- Add memory edit/save serial diagnostics.
+
+NBD106 v035
+
+- Adds first touchscreen Memory Manager on top of the SD-backed memory store.
+- MEM short press still opens the memory browser.
+- MEM long press opens the current frequency in the editor; if the frequency already exists, the existing record is edited instead of creating a duplicate.
+- Frequency is globally unique in the memory database. Duplicate-frequency append/update attempts are rejected.
+- Memory editor supports name, tags, and mode, plus SAVE/DELETE.
+- Name/tag editing reuses the existing onscreen keyboard.
+- Adds first-class tag filters with AND semantics: every selected tag must be present.
+- PREV/NEXT now walk the current filtered working list, not the raw database order.
+- No active tags means all memories are eligible.
+- Memory browser adds paging and tag-filter controls; channel numbers/banks remain absent by design.
+- Working list is bounded at 96 records. If a filter (including ALL) exceeds that safe touchscreen working-set size, no arbitrary partial list is shown; the UI displays red: MEM LIMIT REACHED / APPLY TAGS.
+- Long-press MEM frequency lookup bypasses the working-list filter so an existing memory can still be found and edited when the browse list is over limit.
+- Existing memory detail screen now offers RECALL and EDIT.
+- SD/touch SPI ownership fix from v034 remains unchanged.
+
+NBD106 UI bootstrap v033
+- Replaces the untested v032 NVS memory database with SD-card-backed storage before any UI is built on it.
+- Canonical memory database is `/nbd106/memories.json` on the CYD microSD card.
+- Uses the CYD built-in SD socket on VSPI pins SCLK=18, MISO=19, MOSI=23, CS=5.
+- Removes the arbitrary 32-memory ceiling; records are held in a dynamic vector and the practical limit is now available RAM/card capacity rather than the schema.
+- Adds ArduinoJson and a versioned JSON schema with stable record IDs and next-ID tracking.
+- First boot with a writable card creates `/nbd106` and writes the four existing FT8/SSTV/WWV defaults automatically.
+- Saves use temp + backup + rename replacement so a failed write/rename can preserve the previous database.
+- If no SD card is available, NBD106 still boots with the four defaults in RAM and logs that memory changes are non-persistent.
+- NVS remains reserved for small device configuration such as theme, Wi-Fi, and touch calibration.
+- No touchscreen memory-manager UI yet; existing memory recall/detail/PREV/NEXT behavior remains unchanged.
+
+NBD106 UI bootstrap v032
+- Moves radio memories out of NbdUi and into a dedicated persistent MemoryStore shared-model layer.
+- Adds a versioned NVS memory database (`nbd-mem`) with stable record IDs and capacity for 32 memories.
+- Memory records now own their name/tags/notes text instead of pointing at UI-owned string literals, making them safe to persist and edit.
+- Adds store operations for append, update, delete, reorder, save, and restore defaults; these are the common primitives for the upcoming touchscreen Memory Manager and web UI.
+- The four existing FT8/SSTV/WWV entries become first-boot database defaults and are saved automatically.
+- Existing memory recall/detail/PREV/NEXT behavior is intentionally unchanged.
+- No CAT, VFO, touch, Wi-Fi, keypad, or theme behavior changes from v031.
+
+NBD106 UI bootstrap v031
+- Wi-Fi password entry is now shown in clear text so typing mistakes are visible on the small touchscreen.
+- Access-point network is explicitly configured as 10.10.10.10/24 instead of the ESP32 default 192.168.4.1.
+- Running AP status is rendered as two clean lines: ACCESS POINT - OPEN, then SSID + IP address.
+- No changes to station reconnect, scan/picker, VFO, memory, CAT, touch, or theme behavior.
+
+NBD106 UI bootstrap v030
+- Adds working Wi-Fi settings instead of the previous placeholder.
+- Settings -> Wi-Fi now provides manually started/stopped NBD106 access-point mode.
+- AP SSID is NBD106-XXXXXX derived from the ESP32 hardware ID; AP is open and never auto-starts.
+- Adds station-mode network scanning with a four-row paged SSID picker, RSSI, and OPEN/LOCK status.
+- Adds a reusable custom on-screen keyboard with lower/upper alpha, two symbol pages, space, clear, backspace, and JOIN.
+- Secured networks prompt for a password; open networks connect immediately.
+- Station SSID/password are stored in NVS and automatically retried at boot.
+- Wi-Fi page shows station connection/IP/RSSI and current AP status/IP.
+- Adds FORGET SAVED NETWORK.
+- About page now reads Mark Zimmerman, N5NBD.
+- Web Interface remains a placeholder; CAT/VFO/memory/touch/theme behavior is unchanged from v029.
+
+NBD106 UI bootstrap v029
+- VFO A/B button fill now reflects actual VFO context.
+- Recalling a memory immediately leaves the VFO button outlined/unfilled.
+- Pressing VFO A/B restores the active VFO and fills the button again.
+- Editing a recalled memory via tuning/keypad/mode promotes it into the active VFO and fills the button again.
+- No changes to CAT, touch mapping, themes, or memory storage behavior.
+
+NBD106 UI Bootstrap v029
+
+- Operate-screen AUDIO button renamed KEY.
+- KEY is now the explicit direct-frequency-entry control.
+- Removed direct-entry activation from the frequency/wheel display area.
+- Moved Audio controls into Settings as a dedicated Audio row.
+- Compacted Settings rows to fit Theme, Brightness, Wi-Fi, Web Interface, Audio, G106 Connection, Touch Calibration, and About on one screen.
+- Direct-entry behavior from v027 is unchanged.
+
+v027
+----
+- Direct frequency entry now previews the current frequency but clears automatically on the first edit key instead of appending to it.
+- Undelimited numeric entry is positional from the 10 MHz decade across the fixed 00.000.000 field; omitted lower digits are zero-filled on SET. Example: 07074 -> 07.074.000 -> 7,074,000 Hz.
+- Decimal/grouped entry remains optional and accepts MHz.kHz.Hz notation, including 7.074 and 7.074.000 as the same 7,074,000 Hz frequency.
+- Partial grouped fields are right-padded to their 3-digit decade: 7.07 -> 7.070 MHz.
+- No changes to touch calibration, tuning wheels, themes, memories, VFO A/B, or CAT behavior from v026.
+
+v026
+----
+- Settings -> Theme is now live: tap the Theme row to cycle among NBD Amber, High Contrast, and HC Inverted.
+- Added a strict black/white/gray high-contrast theme for the small CYD display.
+- Added an inverted white/black/gray high-contrast theme.
+- Both monochrome themes also make the error color monochrome so no amber/red color leaks through.
+- Theme selection is persisted in NVS and restored on boot.
+- No changes to VFO, memory, CAT, touch mapping, or tuning-wheel behavior from v025.
+
+v025
+- Fix VfoState construction for the project's C++ standard by adding an explicit constructor.
+- Remove duplicate NbdUi::openMemory(int) declaration that prevented compilation.
+- No behavioral changes from v024.
+
+v024
+- Adds explicit independent VFO A and VFO B working state (frequency + mode).
+- Adds one large center VFO button on Operate. While viewing an untouched recalled memory it returns to the previously active VFO; while already in VFO context it toggles A/B.
+- Uses the G106 0x07 / 0x00 and 0x01 commands to select the real radio VFO when A/B is toggled.
+- Memory recall no longer destroys the saved NBD VFO state.
+- First frequency or mode edit after memory recall copies that recalled state into whichever VFO was active, then continues as normal VFO tuning.
+- PREV/NEXT memory browsing now follows a dedicated memory cursor instead of depending on active VFO/memory state.
+- Separates G106 frequency/mode revision counters so a mode reply cannot accidentally reuse stale cached frequency during memory recall.
+- Fixes the literal \n in the [tune-ui] diagnostic message.
+- Keeps v023 hard-coded touch mapping and calibration repair unchanged.
+
+v023
+- Hard-code known-good CYD touch baseline: X 418..3722, Y 243..3742, swap=0, invX=0, invY=1.
+- One-time migration replaces calibration saved by the old broken solver.
+- Keep Touch Calibration as an optional Settings tool.
+- Fix calibration target math: inset targets are now solved against their actual screen coordinates and extrapolated to the physical display corners.
+- No CAT, tuning-wheel, layout, or theme behavior changes.
+
+NBD106 CHANGELOG
+
+v0.0.19
+- Corrects the cyan/greenish cast still visible in secondary/dim text on the development CYD.
+- Changes only the shared textDim token to a brighter warm amber (RGB565 0xCC60).
+- Primary amber, red error color, control fills, CAT behavior, and v018 synchronization logic are unchanged.
+
+v0.0.18
+- Replaces the Settings -> G106 Connection placeholder with a working control screen.
+- Hardware CAT writes remain OFF at boot and can now be enabled directly from the touchscreen.
+- Adds manual SYNC NOW for authoritative G106 frequency and mode reads.
+- Adds low-rate automatic selected-VFO synchronization while the hardware link is enabled.
+- Automatic sync alternates frequency and mode queries every 1.2 seconds.
+- Does not poll the S-meter or unrelated radio state.
+- Adds touchscreen CAT frame-log toggle.
+- Adds `g106 sync` to the USB diagnostic console.
+- Disabling the hardware link immediately clears the displayed G106-connected state.
+
+v0.0.17
+- Adds the first real G106-only CAT/CI-V implementation.
+- No generic radio abstraction and no support for other radios.
+- Implements G106 selected-VFO frequency command 0x25.
+- Implements G106 selected-VFO mode/data command 0x26.
+- Implements the G106 five-byte packed-BCD frequency format.
+- Implements exactly six modes: LSB, LSB-D, USB, USB-D, AM, CW.
+- Adds G106 frequency/mode reply parser plus ACK/NAK recognition.
+- Adds USB serial diagnostic console for PlatformIO monitor or PuTTY.
+- Adds `g106 rxhex` to inject fake G106 replies through the real parser.
+- Adds `g106 txhex` for later raw-radio testing.
+- CAT frame logging is on by default.
+- Actual Serial2 radio writes are SAFE/OFF until `g106 link on`.
+- Touch frequency arrows, keypad SET, memory LOAD and mode strip now generate real G106 frames.
+- Injected/real confirmed G106 replies update displayed frequency/mode.
+- No automatic polling yet; manual query commands are used until hardware integration.
+
+v0.0.16
+- Removes the green/chartreuse cast from the NBD Amber theme.
+- Secondary/dim text now uses a deeper warm amber.
+- Spinner inactive arrows/boxes now use a deep true amber.
+- Widens the fixed frequency bank from 224 px to 236 px.
+- Adds the extra width around the two decimal separators rather than enlarging digits.
+- Frequency bank now visually spans almost the same width as the full mode selector.
+
+v0.0.15
+- Operate frequency bank is now fixed-width and zero-prefilled as 00.000.000.
+- Frequencies below 10 MHz no longer shift the digit/thumbwheel columns.
+- Replaces the single centered mode label with a full-width six-button mode strip.
+- Mode order is exactly: LSB | LSB-D | USB | USB-D | AM | CW.
+- Active mode is filled amber with black text; inactive modes use faint amber borders.
+- Mode changes are now one tap directly from the Operate screen.
+- Separate Mode screen remains available in the code for now.
+- No G106 CAT command is sent yet; mode and frequency changes are still local UI state.
+
+v0.0.14
+- Enlarges the Operate frequency bank with a custom embedded digit-only bitmap face.
+- Maximum-format 29.999.999 uses about 224 px, leaving a small side margin.
+- Keeps all eight numeric positions including the 1 Hz digit.
+- Adds faint rounded thumbwheel-style boxes around each numeric control.
+- Pulls up/down arrows closer to each digit.
+- Changes inactive arrow/box color to a darker true amber to avoid the green cast on this panel.
+- Separators remain outside the switch boxes.
+- Other screens retain FreeMonoBold18pt for now.
+
+v0.0.13
+- Adds skeuomorphic per-digit frequency tuning controls to the Operate screen.
+- Every numeric digit has a dim amber up triangle and down triangle.
+- Separators remain non-interactive.
+- Tapping an arrow changes the local displayed frequency by that digit's place value.
+- A touched digit column briefly flashes amber with black text as tactile-style feedback.
+- Tapping the center frequency area still opens the direct-entry keypad.
+- Per-digit changes are UI-only for now; no G106 CAT command is sent yet.
+- FreeMonoBold18pt remains the frequency typeface.
+
+v0.0.12
+- Fixes v0.0.11 compile failure.
+- LOAD_GFXFF already causes TFT_eSPI/gfxfont.h to include FreeMonoBold18pt7b.
+- Removes the redundant explicit FreeMonoBold18pt7b header include.
+- Frequency typography remains FreeMonoBold18pt.
+
+v0.0.11
+- Replaces the oversized TFT_eSPI built-in font 6 frequency readout with FreeMonoBold18pt7b.
+- Enables LOAD_GFXFF in the project configuration.
+- Frequency remains heavy and monospaced, but is sized between built-in font 4 and font 6.
+- Applies the same frequency font to Operate, Frequency Entry, and Memory Detail.
+- Keeps all v0.0.9 touch-calibration recovery behavior unchanged.
+
+v0.0.10
+- Enlarges the primary frequency readout from TFT_eSPI font 4 to font 6.
+- Gives the frequency more vertical space on Operate.
+- Makes the Operate/Memory Detail mode label modestly smaller to preserve hierarchy.
+- Uses the larger frequency treatment on Operate, Frequency Entry, and Memory Detail.
+- Keeps touch calibration behavior from v0.0.9 unchanged.
+
+v0.0.9
+- Recovery build for bad saved touch calibration.
+- Removes per-version FIX text files; all update notes now live here.
+- Calibration now enforces release/settle before accepting the next point.
+- Adds boot-time calibration reset using the CYD BOOT button.
+- v009 forcibly clears touch calibration once at startup to recover from bad v008 NVS data.
+- Display baseline unchanged: ILI9341_2_DRIVER, rotation 2, inversion ON, BGR order.
+
+v0.0.8
+- Added four-corner touch calibration and NVS persistence.
+- Added Settings -> Touch Calibration.
+- Problem found: a single physical touch could be counted twice, and a bad calibration persisted across firmware uploads because NVS was preserved.
+
+v0.0.7
+- Locked development CYD to ILI9341_2_DRIVER, rotation 2, inversion ON, BGR order.
+
+v0.0.6
+- Diagnostic test of ILI9341_2_DRIVER and all rotations.
+
+v0.0.5
+- Attempted geometry correction; ineffective because TFT_eSPI ILI9341 geometry is fixed internally.
+
+v0.0.4
+- Locked initial display rotation/color baseline.
+
+v0.0.3
+- Added rotation/color diagnostic sweep.
+
+v0.0.2
+- Replaced incompatible external XPT2046 library with direct touch SPI driver.
+
+v0.0.1
+- Initial portrait NBD106 UI bootstrap.
+
+
+v020
+----
+- Corrected remaining green cast visible on the physical CYD.
+- Changed textDim from 0xCC60 to 0xF300.
+- Changed primaryDim from 0xA200 to 0xB200 so row separators no longer appear green.
+- No CAT, synchronization, touch, layout, or primary-amber changes.
+
+v021 - reusable frequency wheels
+--------------------------------
+- Refactored the Operate-screen tuning bank into one reusable FrequencyWheel control.
+- Eight identical wheel instances are assigned fixed decade steps:
+  10 MHz, 1 MHz, 100 kHz, 10 kHz, 1 kHz, 100 Hz, 10 Hz, 1 Hz.
+- Each control owns its own hit testing and rendering; the UI only applies the
+  selected wheel's signed step to the shared frequency.
+- Existing immediate local preview and G106 set-frequency path are retained.
+
+
+v022
+----
+- Expanded FrequencyWheel touch hit areas from tiny arrow bands to the full upper/lower wheel regions.
+- Retained a narrow center band so tapping the middle of the frequency bank can still open direct entry.
+- Removed legacy hard-coded 0xB200 spinner/mode accent.
+- Changed theme primaryDim to 0xF300 and routed wheel/mode idle accents through the theme token.
+
+v039 - frequency-ordered working lists
+--------------------------------------
+- Memory working lists are now always sorted in ascending frequency order.
+- The same ordering applies with no tag filter or with any AND-tag filter active.
+- PREV/NEXT and the memory browser consume the same sorted working list.
+- SD database record order and stable memory IDs remain unchanged.
+- Establishes the ordering rule future transient sources such as POTA/DX lists should follow.
+
+
+v040 - compact sorted tag filter and AND/OR mode
+-------------------------------------------------
+- Tag picker now uses natural sorted order with number-leading tags first, then alphabetic tags.
+- Number-leading tags use their numeric prefix for ordering so common band tags stay grouped together.
+- Tag buttons are packed left-to-right like words and wrap to additional lines as needed.
+- Tag pagination is based on actual packed layout; PREV/NEXT controls only appear when more than one page is required.
+- Added an AND/OR toggle at the upper-right of the tag-filter screen.
+- AND remains the default: every selected tag must match.
+- OR mode matches a memory when any selected tag matches.
+- Working-memory results remain frequency sorted after either filter mode is applied.
