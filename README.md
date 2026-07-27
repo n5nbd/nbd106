@@ -1,5 +1,18 @@
 # NBD106
 
+
+<!-- NBD106-LICENSE-NOTICE:BEGIN -->
+## License
+
+NBD106 is licensed under the **PolyForm Noncommercial License 1.0.0**.
+
+You may use, study, modify, and share this software for permitted noncommercial purposes. **Commercial use is not permitted.** That includes commercial use of this software, modified versions of it, or products incorporating it, unless you have a separate written commercial license from the copyright holder.
+
+This repository covers the NBD106 software for CYD hardware. It does not publish or license PCB, enclosure, or other hardware-design files.
+
+See [`LICENSE`](LICENSE) for the complete license terms.
+<!-- NBD106-LICENSE-NOTICE:END -->
+
 G106-specific touchscreen controller firmware for the standard ESP32-2432S028R "Cheap Yellow Display" (CYD).
 
 ## Current bootstrap
