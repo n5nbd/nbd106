@@ -7,19 +7,21 @@
 #include "nbd_touch.h"
 #include "nbd_touch_cal.h"
 #include "g106_controller.h"
+#include "nbd_web.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
 nbd::NbdTouch touchscreen;
 nbd::G106Controller g106(Serial2);
 nbd::NbdUi ui(tft, touchscreen, g106);
+nbd::NbdWeb web(ui, g106);
 
 void setup() {
   Serial.begin(115200);
   delay(250);
 
   Serial.println();
-  Serial.println("NBD106 UI bootstrap v0.0.47");
+  Serial.println("NBD106 UI bootstrap v0.1.0");
   Serial.println("Target: ESP32-2432S028R / CYD");
   Serial.println("Native UI: 240x320 portrait");
   Serial.println("Theme: NBD Amber");
@@ -123,9 +125,11 @@ void setup() {
                 nbd::board::TFT_ROTATION, tft.width(), tft.height());
 
   ui.begin();
+  web.begin();
 }
 
 void loop() {
   ui.tick();
+  web.tick();
   delay(10);
 }

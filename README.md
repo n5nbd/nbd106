@@ -23,7 +23,7 @@ G106-specific touchscreen controller firmware for the standard ESP32-2432S028R "
   - no banks or channel numbers
   - touchscreen working set is capped at 96 matches; larger results show `MEM LIMIT REACHED - APPLY TAGS` instead of loading a partial list
 - Audio convenience page
-- Settings shell plus working G106 Connection and Wi-Fi pages
+- Settings shell plus working G106 Connection, Wi-Fi, Sources, and Web Interface pages
 - Wi-Fi station scan/picker, saved reconnect, manual AP mode, and reusable onscreen password keyboard
 - About page
 - Direct XPT2046 touch driver; no external touch-library API dependency
@@ -32,6 +32,12 @@ G106-specific touchscreen controller firmware for the standard ESP32-2432S028R "
 - Hardware CAT writes OFF at boot until explicitly enabled
 - Low-rate automatic frequency/mode synchronization while link is ON
 - No live S-meter polling
+- Embedded responsive web UI on port 80
+  - high-contrast boxed layout that adapts to phone/tablet/desktop widths
+  - live frequency/mode/VFO/radio status
+  - vertically scrolling SD-backed memory list
+  - create/edit/delete memories with the same frequency-unique model as the touchscreen
+  - JSON API foundation for later radio/source controls
 
 
 ## Memory storage
@@ -328,3 +334,8 @@ The Settings -> Theme row is now active. Each tap cycles the live UI through `NB
 
 
 Release history is maintained in `CHANGELOG.md`.
+
+
+## Web interface
+
+The embedded responsive web UI mirrors NBD106 terminology and now supports memory management plus live VFO/frequency/mode controls through the same G106 controller used by the CYD.

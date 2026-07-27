@@ -69,10 +69,12 @@ void NbdUi::begin() {
   {
     Preferences prefs;
     if (prefs.begin("nbd-ui", true)) {
-      themeIndex_ = prefs.getUChar("theme", 0);
+      // Preserve any existing selection. On a genuinely fresh install, use
+      // Dark until the operator explicitly cycles to another theme.
+      themeIndex_ = prefs.isKey("theme") ? prefs.getUChar("theme", 1) : 1;
       prefs.end();
     }
-    if (themeIndex_ > 2) themeIndex_ = 0;
+    if (themeIndex_ > 5) themeIndex_ = 1;
     applyThemeIndex();
     Serial.printf("[ui] theme=%s\n", theme_.name);
   }
@@ -84,7 +86,22 @@ void NbdUi::begin() {
       prefs.end();
     }
     if (brightnessPercent_ < 10 || brightnessPercent_ > 100) brightnessPercent_ = 100;
+    brightnessPercent_ = static_cast<uint8_t>(((brightnessPercent_ + 5) / 10) * 10);
+    if (brightnessPercent_ > 100) brightnessPercent_ = 100;
     applyBrightness();
+  }
+
+  {
+    Preferences prefs;
+    if (prefs.begin("nbd-ui", true)) {
+      scanDwellSeconds_ = prefs.getUChar("scan_dwell", 2);
+      prefs.end();
+    }
+    if (scanDwellSeconds_ != 1 && scanDwellSeconds_ != 2 &&
+        scanDwellSeconds_ != 5 && scanDwellSeconds_ != 10) {
+      scanDwellSeconds_ = 2;
+    }
+    Serial.printf("[scan] dwell=%us\n", scanDwellSeconds_);
   }
 
   // Four-second product splash: same content as About, minus its header row.
@@ -132,7 +149,7 @@ void NbdUi::tick() {
     g106FrequencyRevisionSeen_ = frequencyRevision;
     if (g106_.hasFrequency()) {
       const uint32_t incoming = g106_.frequencyHz();
-      const bool operatorEdit = ((state_.activeMemory >= 0 || activePotaIndex_ >= 0) && incoming != state_.frequencyHz);
+      const bool operatorEdit = ((state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0) && incoming != state_.frequencyHz);
       setDisplayedFrequency(incoming, operatorEdit);
       radioStateChanged = true;
     }
@@ -143,7 +160,7 @@ void NbdUi::tick() {
     g106ModeRevisionSeen_ = modeRevision;
     if (g106_.hasMode()) {
       const G106Mode incoming = g106_.mode();
-      const bool operatorEdit = ((state_.activeMemory >= 0 || activePotaIndex_ >= 0) && incoming != state_.mode);
+      const bool operatorEdit = ((state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0) && incoming != state_.mode);
       setDisplayedMode(incoming, operatorEdit);
       radioStateChanged = true;
     }
@@ -161,6 +178,11 @@ void NbdUi::tick() {
     } else if (screen_ == Screen::G106Connection) {
       drawG106Connection();
     }
+  }
+
+  if (scanActive_ && millis() >= scanNextAt_) {
+    stepWorkingMemory(scanDirection_);
+    scanNextAt_ = millis() + static_cast<uint32_t>(scanDwellSeconds_) * 1000UL;
   }
 
   pollTouch();
@@ -233,6 +255,11 @@ void NbdUi::handlePendingSingleTap() {
 }
 
 void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
+  if (scanActive_) {
+    stopScan();
+    return;
+  }
+
   if (screen_ != Screen::Operate && BACK_RECT.contains(x, y)) {
     pendingMemory_ = -1;
     goBack();
@@ -248,21 +275,26 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       } else if (OPERATE_MEMORY.contains(x, y)) {
         openMemory(state_.activeMemory);
       } else if (OPERATE_PREV.contains(x, y)) {
-        stepWorkingMemory(-1);
+        if (heldMs >= LONG_PRESS_MS) startScan(-1);
+        else stepWorkingMemory(-1);
       } else if (OPERATE_VFO.contains(x, y)) {
         vfoButtonPressed();
       } else if (OPERATE_NEXT.contains(x, y)) {
-        stepWorkingMemory(+1);
+        if (heldMs >= LONG_PRESS_MS) startScan(+1);
+        else stepWorkingMemory(+1);
       } else if (OPERATE_MEM_BTN.contains(x, y)) {
-        if (heldMs >= 650) {
+        if (heldMs >= LONG_PRESS_MS) {
           openMemoryEditorForCurrent();
         } else if (workingSource_ == WorkingSource::Pota &&
                    !potaSource_.spots().empty() && !potaSource_.overflow()) {
-          // MEM opens the current working list.  A live POTA pull remains the
-          // working list until the operator deliberately replaces it.
           const int active = activePotaIndex_ >= 0 ? activePotaIndex_ : potaCursor_;
           potaPage_ = active >= 0 ? active / 4 : 0;
           go(Screen::PotaSpots);
+        } else if (workingSource_ == WorkingSource::Sota &&
+                   !sotaSource_.spots().empty() && !sotaSource_.overflow()) {
+          const int active = activeSotaIndex_ >= 0 ? activeSotaIndex_ : sotaCursor_;
+          sotaPage_ = active >= 0 ? active / 4 : 0;
+          go(Screen::SotaSpots);
         } else {
           workingSource_ = WorkingSource::Memories;
           go(Screen::Memories);
@@ -345,7 +377,9 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
     }
 
     case Screen::Memories: {
-      if (y >= 38 && y < 66) {
+      if (y < 32 && x >= 158) {
+        go(Screen::Sources);
+      } else if (y >= 38 && y < 66) {
         if (x < 58) {
           activeTags_.clear();
           memoryPage_ = 0;
@@ -531,47 +565,52 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
         drawSettings();
       } else if (rowIndex == 1) {
         go(Screen::Brightness);
-      } else if (rowIndex == 4) {
-        placeholderTitle_ = "Web Interface";
-        go(Screen::Placeholder);
       } else if (rowIndex == 2) {
         go(Screen::WiFiSettings);
       } else if (rowIndex == 3) {
-        go(Screen::Sources);
-      } else if (rowIndex == 5) {
+        go(Screen::ScanDwell);
+      } else if (rowIndex == 4) {
         go(Screen::Audio);
-      } else if (rowIndex == 6) {
+      } else if (rowIndex == 5) {
         go(Screen::G106Connection);
-      } else if (rowIndex == 7) {
+      } else if (rowIndex == 6) {
         beginTouchCalibration();
-      } else if (rowIndex == 8) {
+      } else if (rowIndex == 7) {
         go(Screen::About);
       }
       break;
     }
 
+    case Screen::ScanDwell:
+      if (y >= 100 && y < 154) {
+        if (x < 63) setScanDwellSeconds(1);
+        else if (x < 121) setScanDwellSeconds(2);
+        else if (x < 179) setScanDwellSeconds(5);
+        else setScanDwellSeconds(10);
+        drawScanDwell();
+      }
+      break;
+
     case Screen::Brightness:
-      if (y >= 86 && y < 138) {
-        if (x < 80) setBrightness(max(10, static_cast<int>(brightnessPercent_) - 10));
-        else if (x > 160) setBrightness(min(100, static_cast<int>(brightnessPercent_) + 10));
-        drawBrightness();
-      } else if (y >= 166 && y < 210) {
-        if (x < 60) setBrightness(25);
-        else if (x < 120) setBrightness(50);
-        else if (x < 180) setBrightness(75);
-        else setBrightness(100);
+      if (y >= 98 && y < 160) {
+        if (x < 92) setBrightness(max(10, static_cast<int>(brightnessPercent_) - 10));
+        else if (x > 148) setBrightness(min(100, static_cast<int>(brightnessPercent_) + 10));
         drawBrightness();
       }
       break;
 
     case Screen::WiFiSettings:
-      if (y >= 74 && y < 116) {
+      if (y >= 72 && y < 112) {
         if (wifiApRunning_) stopAccessPoint(); else startAccessPoint();
         drawWiFiSettings();
-      } else if (y >= 126 && y < 168) {
+      } else if (y >= 116 && y < 156) {
         scanWiFiNetworks();
         go(Screen::WiFiScan);
-      } else if (y >= 226 && y < 268) {
+      } else if (y >= 160 && y < 202) {
+        webServerEnabled_ = !webServerEnabled_;
+        Serial.printf("[web] server requested %s from CYD\n", webServerEnabled_ ? "ON" : "OFF");
+        drawWiFiSettings();
+      } else if (y >= 244 && y < 282) {
         forgetWiFiCredentials();
         drawWiFiSettings();
       }
@@ -661,6 +700,8 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
         go(Screen::Memories);
       } else if (y >= 110 && y < 156) {
         go(Screen::PotaSource);
+      } else if (y >= 214 && y < 260) {
+        go(Screen::SotaSource);
       }
       break;
 
@@ -681,7 +722,9 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       break;
 
     case Screen::PotaSpots: {
-      if (y >= 50 && y < 282) {
+      if (y < 32 && x >= 158) {
+        go(Screen::Sources);
+      } else if (y >= 50 && y < 282) {
         int row = (y - 50) / 58;
         int idx = potaPage_ * 4 + row;
         if (row >= 0 && row < 4 && idx >= 0 && idx < static_cast<int>(potaSource_.spots().size())) {
@@ -693,6 +736,41 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
         if (x < 90 && potaPage_ > 0) --potaPage_;
         else if (x >= 150 && potaPage_ + 1 < pages) ++potaPage_;
         drawPotaSpots();
+      }
+      break;
+    }
+
+    case Screen::SotaSource:
+      if (y >= 70 && y < 112) {
+        sotaBandIndex_ = (sotaBandIndex_ + 1) % 11;
+        drawSotaSource();
+      } else if (y >= 120 && y < 162) {
+        sotaModeIndex_ = (sotaModeIndex_ + 1) % 4;
+        drawSotaSource();
+      } else if (y >= 180 && y < 226) {
+        fetchSotaSpots();
+      } else if (y >= 262 && y < 306 && !sotaSource_.spots().empty() && !sotaSource_.overflow()) {
+        workingSource_ = WorkingSource::Sota;
+        sotaPage_ = 0;
+        go(Screen::SotaSpots);
+      }
+      break;
+
+    case Screen::SotaSpots: {
+      if (y < 32 && x >= 158) {
+        go(Screen::Sources);
+      } else if (y >= 50 && y < 282) {
+        int row = (y - 50) / 58;
+        int idx = sotaPage_ * 4 + row;
+        if (row >= 0 && row < 4 && idx >= 0 && idx < static_cast<int>(sotaSource_.spots().size())) {
+          loadSotaSpot(idx);
+          go(Screen::Operate);
+        }
+      } else if (y >= 286) {
+        const int pages = max(1, (static_cast<int>(sotaSource_.spots().size()) + 3) / 4);
+        if (x < 90 && sotaPage_ > 0) --sotaPage_;
+        else if (x >= 150 && sotaPage_ + 1 < pages) ++sotaPage_;
+        drawSotaSpots();
       }
       break;
     }
@@ -723,20 +801,48 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
 
 void NbdUi::applyThemeIndex() {
   switch (themeIndex_) {
+    case 0:
+      theme_ = NBD_AMBER;
+      break;
     case 1:
-      theme_ = NBD_HIGH_CONTRAST;
+      theme_ = NBD_HIGH_CONTRAST;          // Dark
       break;
     case 2:
-      theme_ = NBD_HIGH_CONTRAST_INVERTED;
+      theme_ = NBD_HIGH_CONTRAST_INVERTED; // Light
+      break;
+    case 3:
+      theme_ = NBD_RED;
+      break;
+    case 4:
+      theme_ = NBD_BLUE;
+      break;
+    case 5:
+      theme_ = NBD_GREEN;
       break;
     default:
-      theme_ = NBD_AMBER;
+      themeIndex_ = 1;
+      theme_ = NBD_HIGH_CONTRAST;
       break;
   }
 }
 
+void NbdUi::webSetThemeIndex(uint8_t index) {
+  if (index > 5) return;
+  themeIndex_ = index;
+  applyThemeIndex();
+
+  Preferences prefs;
+  if (prefs.begin("nbd-ui", false)) {
+    prefs.putUChar("theme", themeIndex_);
+    prefs.end();
+  }
+
+  Serial.printf("[web-ui] theme=%s index=%u\n", theme_.name, themeIndex_);
+  draw();
+}
+
 void NbdUi::cycleTheme() {
-  themeIndex_ = (themeIndex_ + 1) % 3;
+  themeIndex_ = (themeIndex_ + 1) % 6;
   applyThemeIndex();
 
   Preferences prefs;
@@ -746,6 +852,53 @@ void NbdUi::cycleTheme() {
   }
 
   Serial.printf("[ui] theme=%s\n", theme_.name);
+}
+
+void NbdUi::webSetBrightness(uint8_t percent) {
+  setBrightness(percent, true);
+  if (screen_ == Screen::Brightness || screen_ == Screen::Settings) draw();
+}
+
+void NbdUi::webSetAccessPoint(bool enabled) {
+  if (enabled) {
+    if (!wifiApRunning_) startAccessPoint();
+  } else {
+    if (wifiApRunning_) stopAccessPoint();
+  }
+  if (screen_ == Screen::WiFiSettings || screen_ == Screen::Settings) draw();
+}
+
+void NbdUi::webForgetWiFi() {
+  forgetWiFiCredentials();
+  if (screen_ == Screen::WiFiSettings || screen_ == Screen::Settings) draw();
+}
+
+void NbdUi::webSetAudio(int volume, int rfGain, int squelch, bool muted) {
+  state_.volume = constrain(volume, 0, 100);
+  state_.rfGain = constrain(rfGain, 0, 100);
+  state_.squelch = constrain(squelch, 0, 100);
+  state_.muted = muted;
+  if (screen_ == Screen::Audio || screen_ == Screen::Settings) draw();
+}
+
+void NbdUi::webSetScanDwellSeconds(uint8_t seconds) {
+  setScanDwellSeconds(seconds, true);
+  if (screen_ == Screen::ScanDwell || screen_ == Screen::Settings) draw();
+}
+
+void NbdUi::setScanDwellSeconds(uint8_t seconds, bool persist) {
+  if (seconds != 1 && seconds != 2 && seconds != 5 && seconds != 10) return;
+  scanDwellSeconds_ = seconds;
+
+  if (persist) {
+    Preferences prefs;
+    if (prefs.begin("nbd-ui", false)) {
+      prefs.putUChar("scan_dwell", scanDwellSeconds_);
+      prefs.end();
+    }
+  }
+
+  Serial.printf("[scan] dwell=%us\n", scanDwellSeconds_);
 }
 
 void NbdUi::applyBrightness() {
@@ -763,6 +916,8 @@ void NbdUi::applyBrightness() {
 
 void NbdUi::setBrightness(uint8_t percent, bool persist) {
   if (percent < 10) percent = 10;
+  if (percent > 100) percent = 100;
+  percent = static_cast<uint8_t>(((percent + 5) / 10) * 10);
   if (percent > 100) percent = 100;
   brightnessPercent_ = percent;
   applyBrightness();
@@ -788,13 +943,18 @@ void NbdUi::goBack() {
   } else if (screen_ == Screen::TagFilter) {
     go(Screen::Memories);
   } else if (screen_ == Screen::About || screen_ == Screen::Placeholder ||
-             screen_ == Screen::Brightness || screen_ == Screen::G106Connection || screen_ == Screen::WiFiSettings ||
+             screen_ == Screen::Brightness || screen_ == Screen::ScanDwell || screen_ == Screen::G106Connection || screen_ == Screen::WiFiSettings ||
+             screen_ == Screen::WebInterface ||
              screen_ == Screen::Sources) {
     go(Screen::Settings);
   } else if (screen_ == Screen::PotaSource) {
     go(Screen::Sources);
   } else if (screen_ == Screen::PotaSpots) {
     go(Screen::PotaSource);
+  } else if (screen_ == Screen::SotaSource) {
+    go(Screen::Sources);
+  } else if (screen_ == Screen::SotaSpots) {
+    go(Screen::SotaSource);
   } else if (screen_ == Screen::WiFiScan) {
     go(Screen::WiFiSettings);
   } else if (screen_ == Screen::WiFiPassword) {
@@ -815,18 +975,19 @@ void NbdUi::commitDisplayedToActiveVfo() {
   v.mode = state_.mode;
   state_.activeMemory = -1;
   activePotaIndex_ = -1;
+  activeSotaIndex_ = -1;
 }
 
 void NbdUi::setDisplayedFrequency(uint32_t hz, bool operatorEdit) {
   state_.frequencyHz = hz;
-  if ((state_.activeMemory < 0 && activePotaIndex_ < 0) || operatorEdit) {
+  if ((state_.activeMemory < 0 && activePotaIndex_ < 0 && activeSotaIndex_ < 0) || operatorEdit) {
     commitDisplayedToActiveVfo();
   }
 }
 
 void NbdUi::setDisplayedMode(G106Mode mode, bool operatorEdit) {
   state_.mode = mode;
-  if ((state_.activeMemory < 0 && activePotaIndex_ < 0) || operatorEdit) {
+  if ((state_.activeMemory < 0 && activePotaIndex_ < 0 && activeSotaIndex_ < 0) || operatorEdit) {
     commitDisplayedToActiveVfo();
   }
 }
@@ -837,6 +998,7 @@ void NbdUi::restoreActiveVfo() {
   state_.mode = v.mode;
   state_.activeMemory = -1;
   activePotaIndex_ = -1;
+  activeSotaIndex_ = -1;
 
   g106_.setFrequency(state_.frequencyHz);
   g106_.setMode(state_.mode);
@@ -846,7 +1008,7 @@ void NbdUi::vfoButtonPressed() {
   // While browsing an untouched memory, the VFO button returns to whichever
   // VFO was active before the recall. Once already in VFO context, the same
   // button toggles A <-> B.
-  if (state_.activeMemory >= 0 || activePotaIndex_ >= 0) {
+  if (state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0) {
     restoreActiveVfo();
     Serial.printf("[vfo] return=%c %lu Hz %s\n",
                   state_.activeVfo == 0 ? 'A' : 'B',
@@ -882,6 +1044,7 @@ void NbdUi::loadMemory(int index) {
   state_.mode = m.mode;
   state_.activeMemory = index;
   activePotaIndex_ = -1;
+  activeSotaIndex_ = -1;
   state_.memoryCursor = index;
   pendingMemory_ = -1;
 
@@ -1120,9 +1283,46 @@ int NbdUi::workingPositionForDbIndex(int dbIndex) const {
   return -1;
 }
 
+void NbdUi::startScan(int direction) {
+  if (direction == 0) return;
+
+  if (workingSource_ == WorkingSource::Pota) {
+    if (potaSource_.overflow() || potaSource_.spots().empty()) return;
+  } else if (workingSource_ == WorkingSource::Sota) {
+    if (sotaSource_.overflow() || sotaSource_.spots().empty()) return;
+  } else {
+    if (workingOverflow_ || workingMemories_.empty()) return;
+  }
+
+  scanDirection_ = direction > 0 ? 1 : -1;
+  scanActive_ = true;
+  stepWorkingMemory(scanDirection_);
+  scanNextAt_ = millis() + static_cast<uint32_t>(scanDwellSeconds_) * 1000UL;
+
+  Serial.printf("[scan] START %s source=%s dwell=%lums\n",
+                scanDirection_ > 0 ? "NEXT" : "PREV",
+                workingSourceName().c_str(),
+                static_cast<unsigned long>(scanDwellSeconds_) * 1000UL);
+
+  if (screen_ == Screen::Operate) drawOperate();
+}
+
+void NbdUi::stopScan() {
+  if (!scanActive_) return;
+  scanActive_ = false;
+  scanDirection_ = 0;
+  scanNextAt_ = 0;
+  Serial.println("[scan] STOP");
+  if (screen_ == Screen::Operate) drawOperate();
+}
+
 void NbdUi::stepWorkingMemory(int direction) {
   if (workingSource_ == WorkingSource::Pota) {
     stepPotaSpot(direction);
+    return;
+  }
+  if (workingSource_ == WorkingSource::Sota) {
+    stepSotaSpot(direction);
     return;
   }
   if (workingOverflow_ || workingMemories_.empty()) return;
@@ -1145,6 +1345,12 @@ void NbdUi::openMemoryEditorForCurrent() {
   editMemory_.mode = state_.mode;
   if (activePotaIndex_ >= 0 && activePotaIndex_ < static_cast<int>(potaSource_.spots().size())) {
     const PotaSpot& p = potaSource_.spots()[activePotaIndex_];
+    String label = String(p.activator) + " " + p.reference;
+    strlcpy(editMemory_.name, label.c_str(), sizeof(editMemory_.name));
+    strlcpy(editMemory_.tags, p.tags, sizeof(editMemory_.tags));
+    strlcpy(editMemory_.notes, p.notes, sizeof(editMemory_.notes));
+  } else if (activeSotaIndex_ >= 0 && activeSotaIndex_ < static_cast<int>(sotaSource_.spots().size())) {
+    const SotaSpot& p = sotaSource_.spots()[activeSotaIndex_];
     String label = String(p.activator) + " " + p.reference;
     strlcpy(editMemory_.name, label.c_str(), sizeof(editMemory_.name));
     strlcpy(editMemory_.tags, p.tags, sizeof(editMemory_.tags));
@@ -1244,9 +1450,12 @@ void NbdUi::draw() {
     case Screen::WiFiSettings: drawWiFiSettings(); break;
     case Screen::WiFiScan:     drawWiFiScan(); break;
     case Screen::WiFiPassword: drawWiFiPassword(); break;
+    case Screen::WebInterface: drawWebInterface(); break;
     case Screen::Sources:      drawSources(); break;
     case Screen::PotaSource:   drawPotaSource(); break;
     case Screen::PotaSpots:    drawPotaSpots(); break;
+    case Screen::SotaSource:   drawSotaSource(); break;
+    case Screen::SotaSpots:    drawSotaSpots(); break;
     case Screen::About:        drawAbout(); break;
     case Screen::Placeholder:  drawPlaceholder(); break;
     case Screen::TouchCalibration: drawTouchCalibration(); break;
@@ -1434,6 +1643,26 @@ void NbdUi::backButton() {
   button(Rect{4, 3, 36, 26}, "<", false);
 }
 
+void NbdUi::drawWaiting(const String& detail) {
+  const int16_t x = 24;
+  const int16_t y = 116;
+  const int16_t w = W - 48;
+  const int16_t h = 88;
+
+  tft_.fillRect(x, y, w, h, theme_.colors.background);
+  tft_.drawRect(x, y, w, h, theme_.colors.primary);
+  tft_.drawRect(x + 2, y + 2, w - 4, h - 4, theme_.colors.primaryDim);
+
+  text("PLEASE WAIT", W / 2, y + 25,
+       theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+  text(detail, W / 2, y + 57,
+       theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+
+  // TFT writes are synchronous, but yield briefly so the operator actually
+  // sees the overlay before a blocking Wi-Fi/TLS operation begins.
+  delay(20);
+}
+
 void NbdUi::separator(int16_t y) {
   tft_.drawFastHLine(0, y, W, theme_.colors.primaryDim);
 }
@@ -1554,8 +1783,35 @@ void NbdUi::drawOperate() {
   clear();
 
   text("NBD106", 8, 14, theme_.fonts.title, theme_.colors.primary, ML_DATUM);
-  text(state_.g106Connected ? "G106 OK" : "G106 --", W - 8, 14, theme_.fonts.small,
-       state_.g106Connected ? theme_.colors.primary : theme_.colors.textDim, MR_DATUM);
+  int listCount = 0;
+  int listPos = workingPosition();
+  if (workingSource_ == WorkingSource::Pota) {
+    if (!potaSource_.overflow()) listCount = static_cast<int>(potaSource_.spots().size());
+  } else if (workingSource_ == WorkingSource::Sota) {
+    if (!sotaSource_.overflow()) listCount = static_cast<int>(sotaSource_.spots().size());
+  } else if (!workingOverflow_) {
+    listCount = static_cast<int>(workingMemories_.size());
+  }
+
+  String listStatus;
+  if (listCount > 0) {
+    listStatus = String(listPos >= 0 ? listPos + 1 : 0) + "/" + String(listCount);
+  } else {
+    listStatus = "0/0";
+  }
+
+  if (scanActive_) {
+    listStatus = String(scanDirection_ > 0 ? ">> " : "<< ") + listStatus;
+  }
+
+  String sourceLabel;
+  if (workingSource_ == WorkingSource::Pota) sourceLabel = "POTA";
+  else if (workingSource_ == WorkingSource::Sota) sourceLabel = "SOTA";
+  else sourceLabel = "SD CARD";
+
+  String sourceAndPosition = sourceLabel + "  " + listStatus;
+  text(sourceAndPosition, W - 8, 14, theme_.fonts.small,
+       theme_.colors.primary, MR_DATUM);
   separator(28);
 
   drawFrequencySpinner(state_.frequencyHz);
@@ -1566,6 +1822,10 @@ void NbdUi::drawOperate() {
 
   if (activePotaIndex_ >= 0 && activePotaIndex_ < static_cast<int>(potaSource_.spots().size())) {
     const PotaSpot& p = potaSource_.spots()[activePotaIndex_];
+    text(String(p.activator) + " @ " + p.reference, 10, 151, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
+    text(p.tags, 10, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  } else if (activeSotaIndex_ >= 0 && activeSotaIndex_ < static_cast<int>(sotaSource_.spots().size())) {
+    const SotaSpot& p = sotaSource_.spots()[activeSotaIndex_];
     text(String(p.activator) + " @ " + p.reference, 10, 151, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
     text(p.tags, 10, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
   } else if (state_.activeMemory >= 0 && state_.activeMemory < memoryStore_.count()) {
@@ -1585,12 +1845,12 @@ void NbdUi::drawOperate() {
   }
 
   button(OPERATE_PREV, "<", false);
-  button(OPERATE_VFO, state_.activeVfo == 0 ? "VFO A" : "VFO B", state_.activeMemory < 0 && activePotaIndex_ < 0);
+  button(OPERATE_VFO, state_.activeVfo == 0 ? "VFO A" : "VFO B", state_.activeMemory < 0 && activePotaIndex_ < 0 && activeSotaIndex_ < 0);
   button(OPERATE_NEXT, ">", false);
 
-  button(OPERATE_MEM_BTN, "MEM", false);
+  button(OPERATE_MEM_BTN, "LIST", false);
   button(OPERATE_AUDIO_BTN, "KEY", false);
-  button(OPERATE_SETTINGS_BTN, "SET", false);
+  button(OPERATE_SETTINGS_BTN, "CFG", false);
 }
 
 void NbdUi::drawFrequency() {
@@ -1631,7 +1891,10 @@ int NbdUi::memoryRowAt(int16_t y) const {
 
 void NbdUi::drawMemories() {
   clear();
-  header("MEMORIES");
+  backButton();
+  text("SD CARD", 48, 16, theme_.fonts.title, theme_.colors.primary, ML_DATUM);
+  button(Rect{162, 3, 74, 26}, "SOURCE", false);
+  separator(32);
 
   button(Rect{6, 38, 48, 26}, "ALL", activeTags_.empty());
   button(Rect{60, 38, 38, 26}, "<", false);
@@ -1969,6 +2232,7 @@ void NbdUi::stopAccessPoint() {
 }
 
 void NbdUi::scanWiFiNetworks() {
+  drawWaiting("Scanning Wi-Fi networks...");
   WiFi.mode(wifiApRunning_ ? WIFI_AP_STA : WIFI_STA);
   Serial.println("[wifi] scanning...");
   const int found = WiFi.scanNetworks(false, true);
@@ -2161,29 +2425,32 @@ void NbdUi::drawWiFiSettings() {
   clear();
   header("WI-FI");
 
-  text("STATION", 12, 48, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  text("STATION", 12, 46, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
   String detail = wifiDetailText();
   if (detail.length() > 32) detail = detail.substring(0, 29) + "...";
-  text(detail, 12, 64, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+  text(detail, 12, 62, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
 
-  button(Rect{12, 78, 216, 38}, wifiApRunning_ ? "STOP ACCESS POINT" : "START ACCESS POINT", wifiApRunning_);
-  button(Rect{12, 128, 216, 38}, "JOIN NETWORK", false);
+  button(Rect{12, 74, 216, 36}, wifiApRunning_ ? "STOP ACCESS POINT" : "START ACCESS POINT", wifiApRunning_);
+  button(Rect{12, 118, 216, 36}, "JOIN NETWORK", false);
+  button(Rect{12, 162, 216, 36},
+         webServerEnabled_ ? "STOP WEB SERVER" : "START WEB SERVER",
+         webServerEnabled_);
 
   if (wifiApRunning_) {
-    text("ACCESS POINT - OPEN", 12, 184, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+    text("ACCESS POINT - OPEN", 12, 212, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
     String apLine = wifiApSsid_ + "  " + WiFi.softAPIP().toString();
-    text(apLine, 12, 202, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+    text(apLine, 12, 228, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
   } else {
-    text("ACCESS POINT", 12, 184, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
-    text("Stopped", 12, 202, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+    text("ACCESS POINT", 12, 212, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+    text("Stopped", 12, 228, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
   }
 
-  button(Rect{12, 228, 216, 38}, "FORGET SAVED NETWORK", false);
+  button(Rect{12, 246, 216, 34}, "FORGET SAVED NETWORK", false);
 
   String status = wifiStatusText();
-  text(status, W / 2, 286, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text(status, W / 2, 294, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
   if (WiFi.status() == WL_CONNECTED) {
-    text(String(WiFi.RSSI()) + " dBm", W / 2, 304, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+    text(String(WiFi.RSSI()) + " dBm", W / 2, 309, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
   }
 }
 
@@ -2249,8 +2516,10 @@ void NbdUi::drawSources() {
   row(Rect{0, 110, W, 46}, "POTA",
       workingSource_ == WorkingSource::Pota ? "ACTIVE >" :
       (!potaSource_.spots().empty() && !potaSource_.overflow() ? "CACHED >" : "LIVE SPOTS >"));
-  row(Rect{0, 162, W, 46}, "DX Cluster", "Planned");
-  row(Rect{0, 214, W, 46}, "SOTA", "Planned");
+  row(Rect{0, 162, W, 46}, "DX CLUSTER", "PLANNED");
+  row(Rect{0, 214, W, 46}, "SOTA",
+      workingSource_ == WorkingSource::Sota ? "ACTIVE >" :
+      (!sotaSource_.spots().empty() && !sotaSource_.overflow() ? "CACHED >" : "LIVE SPOTS >"));
 
   text("Choose what feeds the working list.", W / 2, 282,
        theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
@@ -2281,7 +2550,10 @@ void NbdUi::drawPotaSource() {
 
 void NbdUi::drawPotaSpots() {
   clear();
-  header("POTA SPOTS");
+  backButton();
+  text("POTA", 48, 16, theme_.fonts.title, theme_.colors.primary, ML_DATUM);
+  button(Rect{162, 3, 74, 26}, "SOURCE", false);
+  separator(32);
 
   const auto& spots = potaSource_.spots();
   if (spots.empty()) {
@@ -2320,12 +2592,13 @@ void NbdUi::drawPotaSpots() {
 void NbdUi::fetchPotaSpots() {
   static const char* BANDS[] = {"ALL", "160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M"};
   static const char* MODES[] = {"ALL", "SSB", "CW", "AM"};
-  text("Fetching pota.app...", W / 2, 252, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  drawWaiting("Fetching POTA spots...");
   const bool ok = potaSource_.fetch(BANDS[potaBandIndex_], MODES[potaModeIndex_]);
   potaPage_ = 0;
   if (ok) {
     workingSource_ = WorkingSource::Pota;
     activePotaIndex_ = -1;
+    activeSotaIndex_ = -1;
     potaCursor_ = 0;
     go(Screen::PotaSpots);
   } else {
@@ -2363,42 +2636,541 @@ void NbdUi::stepPotaSpot(int direction) {
   drawOperate();
 }
 
+void NbdUi::fetchSotaSpots() {
+  static const char* BANDS[] = {"ALL", "160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M"};
+  static const char* MODES[] = {"ALL", "SSB", "CW", "AM"};
+  drawWaiting("Fetching SOTA spots...");
+  const bool ok = sotaSource_.fetch(BANDS[sotaBandIndex_], MODES[sotaModeIndex_]);
+  Serial.printf("[sota-ui] fetch result=%d spots=%u status=%s\n",
+                ok ? 1 : 0,
+                static_cast<unsigned>(sotaSource_.spots().size()),
+                sotaSource_.status().c_str());
+  sotaPage_ = 0;
+  if (ok) {
+    workingSource_ = WorkingSource::Sota;
+    activePotaIndex_ = -1;
+    activeSotaIndex_ = -1;
+    sotaCursor_ = 0;
+    go(Screen::SotaSpots);
+  } else {
+    drawSotaSource();
+  }
+}
+
+void NbdUi::loadSotaSpot(int index) {
+  const auto& spots = sotaSource_.spots();
+  if (index < 0 || index >= static_cast<int>(spots.size())) return;
+  workingSource_ = WorkingSource::Sota;
+  const SotaSpot& p = spots[index];
+  activeSotaIndex_ = index;
+  activePotaIndex_ = -1;
+  sotaCursor_ = index;
+  state_.activeMemory = -1;
+  state_.frequencyHz = p.frequencyHz;
+  state_.mode = p.mode;
+  g106_.setFrequency(state_.frequencyHz);
+  g106_.setMode(state_.mode);
+  Serial.printf("[sota] LOAD %d: %s %s %lu Hz %s tags=\"%s\"\n",
+                index, p.activator, p.reference,
+                static_cast<unsigned long>(p.frequencyHz), modeLabel(p.mode), p.tags);
+}
+
+void NbdUi::stepSotaSpot(int direction) {
+  const auto& spots = sotaSource_.spots();
+  if (spots.empty()) return;
+  int pos = activeSotaIndex_ >= 0 ? activeSotaIndex_ : sotaCursor_;
+  if (pos < 0 || pos >= static_cast<int>(spots.size())) pos = direction > 0 ? -1 : 0;
+  const int count = static_cast<int>(spots.size());
+  pos = (pos + direction + count) % count;
+  loadSotaSpot(pos);
+  drawOperate();
+}
+
+void NbdUi::drawSotaSource() {
+  static const char* BANDS[] = {"ALL", "160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M"};
+  static const char* MODES[] = {"ALL", "SSB", "CW", "AM"};
+
+  clear();
+  header("SOTA");
+  row(Rect{6, 70, 228, 42}, "BAND", BANDS[sotaBandIndex_]);
+  row(Rect{6, 120, 228, 42}, "MODE", MODES[sotaModeIndex_]);
+  button(Rect{12, 180, 216, 46}, "FETCH ACTIVE SPOTS", true);
+
+  if (sotaSource_.spots().empty()) {
+    text(sotaSource_.status().length() ? sotaSource_.status() : "No SOTA list loaded",
+         W / 2, 252, theme_.fonts.small,
+         sotaSource_.overflow() ? theme_.colors.error : theme_.colors.textDim, MC_DATUM);
+  } else {
+    String count = String(sotaSource_.spots().size()) + " SPOTS";
+    if (sotaSource_.overflow()) count = "LIMIT REACHED - FILTER MORE";
+    text(count, W / 2, 246, theme_.fonts.small,
+         sotaSource_.overflow() ? theme_.colors.error : theme_.colors.primary, MC_DATUM);
+    button(Rect{12, 262, 216, 42}, "OPEN WORKING LIST", false, sotaSource_.overflow());
+  }
+}
+
+void NbdUi::drawSotaSpots() {
+  clear();
+  backButton();
+  text("SOTA", 48, 16, theme_.fonts.title, theme_.colors.primary, ML_DATUM);
+  button(Rect{162, 3, 74, 26}, "SOURCE", false);
+  separator(32);
+
+  const auto& spots = sotaSource_.spots();
+  if (spots.empty()) {
+    text("NO SOTA SPOTS", W / 2, 150, theme_.fonts.body, theme_.colors.textDim, MC_DATUM);
+    return;
+  }
+
+  const int start = sotaPage_ * 4;
+  const int visible = min(4, static_cast<int>(spots.size()) - start);
+  for (int r = 0; r < visible; ++r) {
+    const SotaSpot& p = spots[start + r];
+    const int y = 50 + r * 58;
+    tft_.setTextColor(theme_.colors.primary, theme_.colors.background);
+    tft_.setTextFont(theme_.fonts.body);
+    tft_.setTextDatum(TL_DATUM);
+    tft_.drawString(formatHz(p.frequencyHz), 7, y + 4);
+    tft_.setTextDatum(TR_DATUM);
+    tft_.drawString(modeLabel(p.mode), W - 7, y + 4);
+    tft_.setTextDatum(TL_DATUM);
+    tft_.drawString(String(p.activator) + " @ " + p.reference, 7, y + 25);
+    tft_.setTextFont(theme_.fonts.small);
+    tft_.setTextColor(theme_.colors.textDim, theme_.colors.background);
+    tft_.drawString(p.tags, 7, y + 43);
+    tft_.drawFastHLine(0, y + 57, W, theme_.colors.primaryDim);
+  }
+
+  const int pages = max(1, (static_cast<int>(spots.size()) + 3) / 4);
+  if (pages > 1) {
+    button(Rect{6, 286, 72, 30}, "< PREV", false);
+    text(String(sotaPage_ + 1) + "/" + pages, W / 2, 301,
+         theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+    button(Rect{162, 286, 72, 30}, "NEXT >", false);
+  }
+}
+
 void NbdUi::drawBrightness() {
   clear();
   header("BRIGHTNESS");
 
-  text("DISPLAY BACKLIGHT", W / 2, 58, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
-  button(Rect{8, 88, 62, 48}, "-10", false);
-  text(String(brightnessPercent_) + "%", W / 2, 112, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
-  button(Rect{170, 88, 62, 48}, "+10", false);
+  text("DISPLAY BACKLIGHT", W / 2, 72, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  button(Rect{12, 102, 70, 54}, "-10", false);
+  text(String(brightnessPercent_) + "%", W / 2, 129, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+  button(Rect{158, 102, 70, 54}, "+10", false);
 
-  text("PRESETS", W / 2, 156, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
-  button(Rect{4, 168, 54, 42}, "25", brightnessPercent_ == 25);
-  button(Rect{62, 168, 54, 42}, "50", brightnessPercent_ == 50);
-  button(Rect{120, 168, 54, 42}, "75", brightnessPercent_ == 75);
-  button(Rect{178, 168, 58, 42}, "100", brightnessPercent_ == 100);
-
-  text("Saved automatically", W / 2, 240, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text("10% increments", W / 2, 190, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text("Saved automatically", W / 2, 224, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
 }
+
+void NbdUi::drawScanDwell() {
+  clear();
+  header("SCAN DWELL TIME");
+
+  text("SECONDS PER LIST ITEM", W / 2, 72,
+       theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+
+  button(Rect{8, 102, 52, 48}, "1", scanDwellSeconds_ == 1);
+  button(Rect{66, 102, 52, 48}, "2", scanDwellSeconds_ == 2);
+  button(Rect{124, 102, 52, 48}, "5", scanDwellSeconds_ == 5);
+  button(Rect{182, 102, 52, 48}, "10", scanDwellSeconds_ == 10);
+
+  text(String("Current: ") + scanDwellSeconds_ + " seconds",
+       W / 2, 188, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
+  text("Saved automatically", W / 2, 224,
+       theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+}
+
 
 void NbdUi::drawSettings() {
   clear();
-  header("SETTINGS");
+  header("CONFIGURATION");
 
   constexpr int ROW_H = 30;
   row(Rect{0, 42 + ROW_H * 0, W, ROW_H}, "Theme", theme_.name);
   String bright = String(brightnessPercent_) + "%";
   row(Rect{0, 42 + ROW_H * 1, W, ROW_H}, "Brightness", bright.c_str());
-  String wifiValue = wifiStatusText();
+  String wifiValue;
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiValue = WiFi.SSID() + " / " + WiFi.localIP().toString();
+  } else if (wifiApRunning_) {
+    wifiValue = String("AP / ") + WiFi.softAPIP().toString();
+  } else {
+    wifiValue = wifiStatusText();
+  }
   row(Rect{0, 42 + ROW_H * 2, W, ROW_H}, "Wi-Fi", wifiValue.c_str());
-  row(Rect{0, 42 + ROW_H * 3, W, ROW_H}, "Sources", "POTA >");
-  row(Rect{0, 42 + ROW_H * 4, W, ROW_H}, "Web Interface", "Planned");
-  row(Rect{0, 42 + ROW_H * 5, W, ROW_H}, "Audio", ">");
-  row(Rect{0, 42 + ROW_H * 6, W, ROW_H}, "G106 Connection", "P3 / 19200");
-  row(Rect{0, 42 + ROW_H * 7, W, ROW_H}, "Touch Calibration", ">");
-  row(Rect{0, 42 + ROW_H * 8, W, ROW_H}, "About", ">");
+  String dwellValue = String(scanDwellSeconds_) + " sec >";
+  row(Rect{0, 42 + ROW_H * 3, W, ROW_H}, "Scan Dwell Time", dwellValue.c_str());
+  row(Rect{0, 42 + ROW_H * 4, W, ROW_H}, "Audio", ">");
+  row(Rect{0, 42 + ROW_H * 5, W, ROW_H}, "G106 Connection", "P3 / 19200");
+  row(Rect{0, 42 + ROW_H * 6, W, ROW_H}, "Touch Calibration", ">");
+  row(Rect{0, 42 + ROW_H * 7, W, ROW_H}, "About", ">");
 }
 
+
+
+void NbdUi::drawWebInterface() {
+  clear();
+  header("WEB INTERFACE");
+
+  text("HTTP SERVER", 12, 54, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  button(Rect{12, 66, 216, 38}, "RUNNING - PORT 80", true);
+
+  int y = 126;
+  if (WiFi.status() == WL_CONNECTED) {
+    text("STATION ADDRESS", 12, y, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+    text(String("http://") + WiFi.localIP().toString() + "/", 12, y + 22,
+         theme_.fonts.body, theme_.colors.primary, ML_DATUM);
+    y += 58;
+  }
+  if (wifiApRunning_) {
+    text("ACCESS POINT ADDRESS", 12, y, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+    text(String("http://") + WiFi.softAPIP().toString() + "/", 12, y + 22,
+         theme_.fonts.body, theme_.colors.primary, ML_DATUM);
+    y += 58;
+  }
+  if (WiFi.status() != WL_CONNECTED && !wifiApRunning_) {
+    text("Connect Wi-Fi or start the AP", W / 2, 150,
+         theme_.fonts.body, theme_.colors.primary, MC_DATUM);
+    text("then browse to this device.", W / 2, 176,
+         theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  }
+
+  text("v0.1.0: feature-complete pre-radio baseline", W / 2, 278,
+       theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  text("Same SD memory database as the CYD", W / 2, 298,
+       theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+}
+
+void NbdUi::webMemoryStoreChanged() {
+  // A browser edit can change vector indexes. Re-resolve any recalled memory by
+  // its displayed frequency, then rebuild all touchscreen-derived views.
+  if (state_.activeMemory >= 0) {
+    state_.activeMemory = memoryStore_.findByFrequency(state_.frequencyHz);
+  }
+  if (state_.memoryCursor >= static_cast<int>(memoryStore_.count())) {
+    state_.memoryCursor = memoryStore_.count() ? static_cast<int>(memoryStore_.count() - 1) : 0;
+  }
+  rebuildKnownTags();
+  rebuildWorkingMemories();
+
+  if (screen_ == Screen::Memories || screen_ == Screen::MemoryDetail ||
+      screen_ == Screen::MemoryEdit || screen_ == Screen::TagFilter ||
+      screen_ == Screen::Operate) {
+    draw();
+  }
+}
+
+String NbdUi::operateIdentityLine1() const {
+  if (activePotaIndex_ >= 0 &&
+      activePotaIndex_ < static_cast<int>(potaSource_.spots().size())) {
+    const PotaSpot& p = potaSource_.spots()[activePotaIndex_];
+    return String(p.activator) + " @ " + p.reference;
+  }
+  if (activeSotaIndex_ >= 0 &&
+      activeSotaIndex_ < static_cast<int>(sotaSource_.spots().size())) {
+    const SotaSpot& p = sotaSource_.spots()[activeSotaIndex_];
+    return String(p.activator) + " @ " + p.reference;
+  }
+
+  if (state_.activeMemory >= 0 && state_.activeMemory < memoryStore_.count()) {
+    const Memory* memory = memoryStore_.get(static_cast<size_t>(state_.activeMemory));
+    if (memory) return String(memory->name);
+  }
+
+  return String("VFO ") + (state_.activeVfo == 0 ? "A" : "B");
+}
+
+String NbdUi::operateIdentityLine2() const {
+  if (activePotaIndex_ >= 0 &&
+      activePotaIndex_ < static_cast<int>(potaSource_.spots().size())) {
+    return String(potaSource_.spots()[activePotaIndex_].tags);
+  }
+  if (activeSotaIndex_ >= 0 &&
+      activeSotaIndex_ < static_cast<int>(sotaSource_.spots().size())) {
+    return String(sotaSource_.spots()[activeSotaIndex_].tags);
+  }
+
+  if (state_.activeMemory >= 0 && state_.activeMemory < memoryStore_.count()) {
+    const Memory* memory = memoryStore_.get(static_cast<size_t>(state_.activeMemory));
+    if (memory) return String(memory->tags);
+  }
+
+  return "Working frequency";
+}
+
+size_t NbdUi::workingListCount() const {
+  if (workingSource_ == WorkingSource::Pota) {
+    return potaSource_.overflow() ? 0U : potaSource_.spots().size();
+  }
+  if (workingSource_ == WorkingSource::Sota) {
+    return sotaSource_.overflow() ? 0U : sotaSource_.spots().size();
+  }
+  return workingOverflow_ ? 0U : workingMemories_.size();
+}
+
+bool NbdUi::workingSourceIsPota() const {
+  return workingSource_ == WorkingSource::Pota;
+}
+
+bool NbdUi::workingSourceIsSota() const {
+  return workingSource_ == WorkingSource::Sota;
+}
+
+String NbdUi::workingSourceName() const {
+  if (workingSource_ == WorkingSource::Pota) return "POTA";
+  if (workingSource_ == WorkingSource::Sota) return "SOTA";
+  return "SD MEMORIES";
+}
+
+int NbdUi::workingPosition() const {
+  if (workingSource_ == WorkingSource::Pota) {
+    return activePotaIndex_ >= 0 ? activePotaIndex_ : potaCursor_;
+  }
+  if (workingSource_ == WorkingSource::Sota) {
+    return activeSotaIndex_ >= 0 ? activeSotaIndex_ : sotaCursor_;
+  }
+  return workingPositionForDbIndex(state_.activeMemory >= 0 ? state_.activeMemory : state_.memoryCursor);
+}
+
+void NbdUi::webSetMemoryFilter(const std::vector<String>& tags, bool useOr) {
+  stopScan();
+  activeTags_.clear();
+
+  // Normalize exactly as the CYD tag picker does: no '#', uppercase, unique.
+  for (String tag : tags) {
+    tag.trim();
+    if (tag.startsWith("#")) tag.remove(0, 1);
+    tag.toUpperCase();
+    if (!tag.length()) continue;
+
+    bool exists = false;
+    for (const String& active : activeTags_) {
+      if (active == tag) {
+        exists = true;
+        break;
+      }
+    }
+    if (!exists) activeTags_.push_back(tag);
+  }
+
+  tagFilterOr_ = useOr;
+  workingSource_ = WorkingSource::Memories;
+  memoryPage_ = 0;
+  tagPage_ = 0;
+  rebuildWorkingMemories();
+
+  Serial.printf("[web-working] source=memories filter=%s tags=%u matches=%u\n",
+                tagFilterOr_ ? "OR" : "AND",
+                static_cast<unsigned>(activeTags_.size()),
+                static_cast<unsigned>(workingMemories_.size()));
+
+  if (screen_ == Screen::Memories || screen_ == Screen::TagFilter ||
+      screen_ == Screen::Operate || screen_ == Screen::Sources) {
+    draw();
+  }
+}
+
+void NbdUi::webTuneMemory(int dbIndex) {
+  stopScan();
+  // Deliberately reuse the CYD recall path so frequency, mode, active-memory
+  // context, CAT writes, and the return to OPERATE all behave identically.
+  loadMemory(dbIndex);
+}
+
+void NbdUi::webStartScan(int direction) {
+  const int requested = direction >= 0 ? 1 : -1;
+
+  // Web scan buttons are stateful toggles. Pressing the active direction
+  // stops scanning; pressing the other direction changes scan direction.
+  if (scanActive_ && scanDirection_ == requested) {
+    stopScan();
+    return;
+  }
+
+  stopScan();
+  startScan(requested);
+}
+
+void NbdUi::webSelectSdSource() {
+  stopScan();
+  workingSource_ = WorkingSource::Memories;
+  activePotaIndex_ = -1;
+  activeSotaIndex_ = -1;
+  rebuildKnownTags();
+  rebuildWorkingMemories();
+
+  const int active = state_.activeMemory >= 0 ? state_.activeMemory : state_.memoryCursor;
+  const int pos = workingPositionForDbIndex(active);
+  memoryPage_ = pos >= 0 ? pos / 4 : 0;
+
+  Serial.printf("[web-source] SD MEMORIES active working-set=%u filters=%u\n",
+                static_cast<unsigned>(workingMemories_.size()),
+                static_cast<unsigned>(activeTags_.size()));
+
+  if (screen_ == Screen::Operate || screen_ == Screen::Memories ||
+      screen_ == Screen::Sources || screen_ == Screen::PotaSpots) {
+    draw();
+  }
+}
+
+void NbdUi::webSetPotaFilters(int bandIndex, int modeIndex) {
+  if (bandIndex < 0) bandIndex = 0;
+  if (bandIndex > 10) bandIndex = 10;
+  if (modeIndex < 0) modeIndex = 0;
+  if (modeIndex > 3) modeIndex = 3;
+  potaBandIndex_ = bandIndex;
+  potaModeIndex_ = modeIndex;
+  if (screen_ == Screen::PotaSource) drawPotaSource();
+}
+
+bool NbdUi::webFetchPota() {
+  static const char* BANDS[] = {"ALL", "160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M"};
+  static const char* MODES[] = {"ALL", "SSB", "CW", "AM"};
+
+  stopScan();
+  const bool ok = potaSource_.fetch(BANDS[potaBandIndex_], MODES[potaModeIndex_]);
+  potaPage_ = 0;
+
+  if (ok) {
+    workingSource_ = WorkingSource::Pota;
+    activePotaIndex_ = -1;
+    potaCursor_ = 0;
+    Serial.printf("[web-source] POTA active spots=%u band=%s mode=%s\n",
+                  static_cast<unsigned>(potaSource_.spots().size()),
+                  BANDS[potaBandIndex_], MODES[potaModeIndex_]);
+  }
+
+  if (screen_ == Screen::Operate || screen_ == Screen::Sources ||
+      screen_ == Screen::PotaSource || screen_ == Screen::PotaSpots) {
+    draw();
+  }
+  return ok;
+}
+
+bool NbdUi::webUseCachedPota() {
+  if (potaSource_.spots().empty() || potaSource_.overflow()) return false;
+  stopScan();
+  workingSource_ = WorkingSource::Pota;
+  activePotaIndex_ = -1;
+  activeSotaIndex_ = -1;
+  if (potaCursor_ < 0 || potaCursor_ >= static_cast<int>(potaSource_.spots().size())) potaCursor_ = 0;
+  potaPage_ = potaCursor_ / 4;
+  if (screen_ == Screen::Operate || screen_ == Screen::Sources ||
+      screen_ == Screen::PotaSource || screen_ == Screen::PotaSpots) {
+    draw();
+  }
+  return true;
+}
+
+void NbdUi::webSetSotaFilters(int bandIndex, int modeIndex) {
+  if (bandIndex < 0) bandIndex = 0;
+  if (bandIndex > 10) bandIndex = 10;
+  if (modeIndex < 0) modeIndex = 0;
+  if (modeIndex > 3) modeIndex = 3;
+  sotaBandIndex_ = bandIndex;
+  sotaModeIndex_ = modeIndex;
+  if (screen_ == Screen::SotaSource) drawSotaSource();
+}
+
+bool NbdUi::webFetchSota() {
+  static const char* BANDS[] = {"ALL", "160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M"};
+  static const char* MODES[] = {"ALL", "SSB", "CW", "AM"};
+
+  stopScan();
+  const bool ok = sotaSource_.fetch(BANDS[sotaBandIndex_], MODES[sotaModeIndex_]);
+  sotaPage_ = 0;
+
+  if (ok) {
+    workingSource_ = WorkingSource::Sota;
+    activeSotaIndex_ = -1;
+    activePotaIndex_ = -1;
+    sotaCursor_ = 0;
+    Serial.printf("[web-source] SOTA active spots=%u band=%s mode=%s\n",
+                  static_cast<unsigned>(sotaSource_.spots().size()),
+                  BANDS[sotaBandIndex_], MODES[sotaModeIndex_]);
+  }
+
+  if (screen_ == Screen::Operate || screen_ == Screen::Sources ||
+      screen_ == Screen::SotaSource || screen_ == Screen::SotaSpots) {
+    draw();
+  }
+  return ok;
+}
+
+bool NbdUi::webUseCachedSota() {
+  if (sotaSource_.spots().empty() || sotaSource_.overflow()) return false;
+  stopScan();
+  workingSource_ = WorkingSource::Sota;
+  activePotaIndex_ = -1;
+  activeSotaIndex_ = -1;
+  if (sotaCursor_ < 0 || sotaCursor_ >= static_cast<int>(sotaSource_.spots().size())) sotaCursor_ = 0;
+  sotaPage_ = sotaCursor_ / 4;
+  if (screen_ == Screen::Operate || screen_ == Screen::Sources ||
+      screen_ == Screen::SotaSource || screen_ == Screen::SotaSpots) {
+    draw();
+  }
+  return true;
+}
+
+void NbdUi::webTuneWorkingPosition(int position) {
+  stopScan();
+  if (position < 0) return;
+
+  if (workingSource_ == WorkingSource::Pota) {
+    if (position >= static_cast<int>(potaSource_.spots().size())) return;
+    loadPotaSpot(position);
+    go(Screen::Operate);
+    return;
+  }
+  if (workingSource_ == WorkingSource::Sota) {
+    if (position >= static_cast<int>(sotaSource_.spots().size())) return;
+    loadSotaSpot(position);
+    go(Screen::Operate);
+    return;
+  }
+
+  if (workingOverflow_ || position >= static_cast<int>(workingMemories_.size())) return;
+  loadMemory(workingMemories_[position]);
+}
+
+void NbdUi::webStepWorkingMemory(int direction) {
+  stopScan();
+  stepWorkingMemory(direction >= 0 ? 1 : -1);
+}
+
+void NbdUi::webSetFrequency(uint32_t hz) {
+  stopScan();
+  if (hz == 0) return;
+  setDisplayedFrequency(hz, true);
+  g106_.setFrequency(hz);
+  if (screen_ == Screen::Operate) drawOperate();
+  Serial.printf("[web-radio] frequency=%lu\n", static_cast<unsigned long>(hz));
+}
+
+void NbdUi::webSetMode(G106Mode mode) {
+  stopScan();
+  setDisplayedMode(mode, true);
+  g106_.setMode(mode);
+  if (screen_ == Screen::Operate) drawOperate();
+  Serial.printf("[web-radio] mode=%s\n", modeLabel(mode));
+}
+
+void NbdUi::webVfoButtonPressed() {
+  stopScan();
+  vfoButtonPressed();
+}
+
+void NbdUi::webSetG106Link(bool enabled) {
+  g106_.setLinkEnabled(enabled);
+  if (screen_ == Screen::G106Connection || screen_ == Screen::Operate) draw();
+  Serial.printf("[web-radio] link=%s\n", enabled ? "on" : "off");
+}
+
+void NbdUi::webSyncG106() {
+  g106_.syncNow();
+  Serial.println("[web-radio] sync");
+}
 
 void NbdUi::drawG106Connection() {
   clear();
@@ -2434,7 +3206,7 @@ void NbdUi::drawAboutContent() {
   text("NBD106", W / 2, 60, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
   text("G106 Radio Controller", W / 2, 86, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
 
-  text("Firmware  0.0.47-dev", 12, 120, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+  text("Firmware  0.1.0", 12, 120, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
   text("Hardware  CYD", 12, 142, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
 
   text("Designed by", W / 2, 184, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);

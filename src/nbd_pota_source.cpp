@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <algorithm>
+#include <esp_heap_caps.h>
 
 namespace nbd {
 
@@ -49,7 +50,12 @@ bool PotaSource::normalizeMode(const String& apiModeIn, uint32_t hz,
 }
 
 bool PotaSource::fetch(const String& bandFilterIn, const String& modeFilterIn) {
-  spots_.clear();
+  // A fresh fetch needs a large contiguous block for the HTTPS body and the
+  // filtered ArduinoJson document. clear() alone retains vector capacity and
+  // can leave ~20 KB pinned after a previous list, which fragments ESP32 heap
+  // enough for HTTPClient::getString() to return a truncated body. Swapping
+  // with an empty vector actually releases that old list allocation.
+  std::vector<PotaSpot>().swap(spots_);
   overflow_ = false;
 
   if (WiFi.status() != WL_CONNECTED) {
@@ -62,19 +68,76 @@ bool PotaSource::fetch(const String& bandFilterIn, const String& modeFilterIn) {
   bandFilter.toUpperCase();
   modeFilter.toUpperCase();
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  HTTPClient http;
-  http.setTimeout(12000);
-  if (!http.begin(client, "https://api.pota.app/spot/activator")) {
-    status_ = "POTA CONNECTION FAILED";
+  String payload;
+  int httpCode = 0;
+  Serial.printf("[pota] heap before fetch free=%u largest=%u\n",
+                static_cast<unsigned>(ESP.getFreeHeap()),
+                static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+
+  // Do not feed ArduinoJson directly from the TLS stream here. In field use,
+  // a temporarily empty secure-client stream can look like EOF to the parser
+  // and produce "IncompleteInput" even though the HTTP transaction is still
+  // finishing. Buffering the response also lets us reject a visibly truncated
+  // JSON array before parsing it.
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(20000);
+
+    HTTPClient http;
+    http.setTimeout(20000);
+    http.setReuse(false);
+
+    if (!http.begin(client, "https://api.pota.app/spot/activator")) {
+      httpCode = 0;
+      continue;
+    }
+
+    http.addHeader("User-Agent", "NBD106/0.0.71");
+    http.addHeader("Accept-Encoding", "identity");
+    httpCode = http.GET();
+    if (httpCode == HTTP_CODE_OK) {
+      const int announced = http.getSize();
+      payload = http.getString();
+
+      Serial.printf("[pota] HTTP attempt=%d announced=%d received=%u\n",
+                    attempt + 1, announced,
+                    static_cast<unsigned>(payload.length()));
+
+      String trimmed = payload;
+      trimmed.trim();
+      // Trust the JSON envelope rather than Content-Length. Some HTTPS
+      // responses/proxies report a transport length that does not match the
+      // String bytes HTTPClient presents. ArduinoJson is the definitive
+      // structural validator below.
+      const bool looksComplete =
+          trimmed.length() >= 2 &&
+          trimmed[0] == '[' &&
+          trimmed[trimmed.length() - 1] == ']';
+
+      http.end();
+
+      if (looksComplete) break;
+
+      Serial.printf("[pota] truncated/incomplete body; retrying (%u bytes)\n",
+                    static_cast<unsigned>(payload.length()));
+      payload = "";
+      delay(150);
+      continue;
+    }
+
+    http.end();
+    payload = "";
+    if (attempt == 0) delay(150);
+  }
+
+  if (httpCode != HTTP_CODE_OK) {
+    status_ = httpCode ? String("POTA HTTP ") + httpCode : "POTA CONNECTION FAILED";
     return false;
   }
-  http.addHeader("User-Agent", "NBD106/0.0.47");
-  const int code = http.GET();
-  if (code != HTTP_CODE_OK) {
-    status_ = String("POTA HTTP ") + code;
-    http.end();
+
+  if (!payload.length()) {
+    status_ = "POTA RESPONSE INCOMPLETE";
     return false;
   }
 
@@ -87,13 +150,17 @@ bool PotaSource::fetch(const String& bandFilterIn, const String& modeFilterIn) {
   filter[0]["expire"] = true;
 
   JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, http.getStream(),
+  DeserializationError err = deserializeJson(doc, payload,
                                                DeserializationOption::Filter(filter));
-  http.end();
   if (err) {
+    Serial.printf("[pota] JSON error=%s bytes=%u\n",
+                  err.c_str(), static_cast<unsigned>(payload.length()));
     status_ = String("POTA JSON: ") + err.c_str();
     return false;
   }
+
+  // Release the full HTTP body before we build the filtered spot vector.
+  payload = "";
 
   JsonArray array = doc.as<JsonArray>();
   for (JsonObject item : array) {

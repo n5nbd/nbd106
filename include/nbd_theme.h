@@ -72,7 +72,7 @@ static const Theme NBD_AMBER = {
 
 // Maximum-contrast monochrome theme for bright environments and small controls.
 static const Theme NBD_HIGH_CONTRAST = {
-  "High Contrast",
+  "Dark",
   {
     0x0000, // background: black
     0x2104, // surface: dark gray
@@ -94,7 +94,7 @@ static const Theme NBD_HIGH_CONTRAST = {
 
 // Inverted maximum-contrast theme: white field with black controls/text.
 static const Theme NBD_HIGH_CONTRAST_INVERTED = {
-  "HC Inverted",
+  "Light",
   {
     0xFFFF, // background: white
     0xDEFB, // surface: light gray
@@ -112,6 +112,61 @@ static const Theme NBD_HIGH_CONTRAST_INVERTED = {
   {
     2, 6, 6, 42
   }
+};
+
+
+// Red on black.
+static const Theme NBD_RED = {
+  "Red",
+  {
+    0x0000, // background: black
+    0x1800, // surface: very dark red
+    0xF800, // primary: red
+    0xA800, // primaryDim: dim red
+    0xF800, // text
+    0xA800, // textDim
+    0x0000, // inverseText: black
+    0xF800, // border
+    0xFFFF  // error: white for separation from normal red UI
+  },
+  { 0, 2, 4, 2, 2, 2 },
+  { 2, 6, 6, 42 }
+};
+
+// Blue on black.
+static const Theme NBD_BLUE = {
+  "Blue",
+  {
+    0x0000, // background: black
+    0x0010, // surface: very dark blue
+    0x001F, // primary: blue
+    0x0014, // primaryDim: dim blue
+    0x001F, // text
+    0x0014, // textDim
+    0xFFFF, // inverseText: white
+    0x001F, // border
+    0xF800  // error: red
+  },
+  { 0, 2, 4, 2, 2, 2 },
+  { 2, 6, 6, 42 }
+};
+
+// Green on black.
+static const Theme NBD_GREEN = {
+  "Green",
+  {
+    0x0000, // background: black
+    0x0200, // surface: very dark green
+    0x07E0, // primary: green
+    0x04A0, // primaryDim: dim green
+    0x07E0, // text
+    0x04A0, // textDim
+    0x0000, // inverseText: black
+    0x07E0, // border
+    0xF800  // error: red
+  },
+  { 0, 2, 4, 2, 2, 2 },
+  { 2, 6, 6, 42 }
 };
 
 } // namespace nbd

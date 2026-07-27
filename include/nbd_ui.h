@@ -13,6 +13,7 @@
 #include "nbd_osk.h"
 #include "nbd_memory_store.h"
 #include "nbd_pota_source.h"
+#include "nbd_sota_source.h"
 #include <WiFi.h>
 #include <vector>
 
@@ -31,6 +32,85 @@ public:
   void begin();
   void tick();
 
+  // Shared model access for the embedded web UI. The web layer operates on
+  // the same persistent store/state as the touchscreen; it does not keep a
+  // second copy of radio memories.
+  MemoryStore& memoryStore() { return memoryStore_; }
+  const MemoryStore& memoryStore() const { return memoryStore_; }
+  const AppState& appState() const { return state_; }
+  void webMemoryStoreChanged();
+  void webSetFrequency(uint32_t hz);
+  void webSetMode(G106Mode mode);
+  void webVfoButtonPressed();
+  void webSetG106Link(bool enabled);
+  void webSyncG106();
+
+  // Shared working-list state. Both the CYD and browser operate on these
+  // exact filters; the browser does not maintain an independent tag session.
+  const std::vector<String>& activeTags() const { return activeTags_; }
+  bool tagFilterOr() const { return tagFilterOr_; }
+  const std::vector<String>& knownTags() const { return knownTags_; }
+  size_t workingListCount() const;
+  bool workingSourceIsPota() const;
+  const std::vector<int>& workingMemoryIndexes() const { return workingMemories_; }
+  const std::vector<PotaSpot>& workingPotaSpots() const { return potaSource_.spots(); }
+  bool workingMemoryOverflow() const { return workingOverflow_; }
+  String workingSourceName() const;
+  int workingPosition() const;
+  void webSetMemoryFilter(const std::vector<String>& tags, bool useOr);
+  void webTuneMemory(int dbIndex);
+  void webStepWorkingMemory(int direction);
+  void webStartScan(int direction);
+  void webTuneWorkingPosition(int position);
+
+  // Shared source controls for browser/CYD.
+  void webSelectSdSource();
+  void webSetPotaFilters(int bandIndex, int modeIndex);
+  bool webFetchPota();
+  bool webUseCachedPota();
+
+  void webSetSotaFilters(int bandIndex, int modeIndex);
+  bool webFetchSota();
+  bool webUseCachedSota();
+
+  int potaBandIndex() const { return potaBandIndex_; }
+  int potaModeIndex() const { return potaModeIndex_; }
+  size_t potaSpotCount() const { return potaSource_.spots().size(); }
+  bool potaOverflow() const { return potaSource_.overflow(); }
+  String potaStatus() const { return potaSource_.status(); }
+  int sotaBandIndex() const { return sotaBandIndex_; }
+  int sotaModeIndex() const { return sotaModeIndex_; }
+  size_t sotaSpotCount() const { return sotaSource_.spots().size(); }
+  bool sotaOverflow() const { return sotaSource_.overflow(); }
+  String sotaStatus() const { return sotaSource_.status(); }
+  const std::vector<SotaSpot>& workingSotaSpots() const { return sotaSource_.spots(); }
+  bool workingSourceIsSota() const;
+  bool scanActive() const { return scanActive_; }
+  int scanDirection() const { return scanDirection_; }
+  bool vfoContextActive() const { return state_.activeMemory < 0 && activePotaIndex_ < 0 && activeSotaIndex_ < 0; }
+  String operateIdentityLine1() const;
+  String operateIdentityLine2() const;
+
+  uint8_t themeIndex() const { return themeIndex_; }
+  const char* themeName() const { return theme_.name; }
+  void webSetThemeIndex(uint8_t index);
+
+  uint8_t brightnessPercent() const { return brightnessPercent_; }
+  void webSetBrightness(uint8_t percent);
+
+  bool webServerEnabled() const { return webServerEnabled_; }
+  void setWebServerEnabled(bool enabled) { webServerEnabled_ = enabled; }
+
+  bool accessPointRunning() const { return wifiApRunning_; }
+  String accessPointSsid() const { return wifiApSsid_; }
+  String accessPointIp() const { return wifiApRunning_ ? WiFi.softAPIP().toString() : String(); }
+  void webSetAccessPoint(bool enabled);
+  void webForgetWiFi();
+  void webSetAudio(int volume, int rfGain, int squelch, bool muted);
+
+  uint8_t scanDwellSeconds() const { return scanDwellSeconds_; }
+  void webSetScanDwellSeconds(uint8_t seconds);
+
 private:
   enum class Screen : uint8_t {
     Operate,
@@ -43,14 +123,18 @@ private:
     Mode,
     Audio,
     Brightness,
+    ScanDwell,
     Settings,
     G106Connection,
     WiFiSettings,
     WiFiScan,
     WiFiPassword,
+    WebInterface,
     Sources,
     PotaSource,
     PotaSpots,
+    SotaSource,
+    SotaSpots,
     About,
     Placeholder,
     TouchCalibration
@@ -79,12 +163,18 @@ private:
 
   MemoryStore memoryStore_;
   PotaSource potaSource_;
+  SotaSource sotaSource_;
   int activePotaIndex_ = -1;
   int potaCursor_ = 0;
   int potaPage_ = 0;
   int potaBandIndex_ = 0;
   int potaModeIndex_ = 0;
-  enum class WorkingSource : uint8_t { Memories, Pota };
+  int activeSotaIndex_ = -1;
+  int sotaCursor_ = 0;
+  int sotaPage_ = 0;
+  int sotaBandIndex_ = 0;
+  int sotaModeIndex_ = 0;
+  enum class WorkingSource : uint8_t { Memories, Pota, Sota };
   WorkingSource workingSource_ = WorkingSource::Memories;
 
   int detailMemory_ = 0;
@@ -117,6 +207,12 @@ private:
   uint32_t pendingMemoryAt_ = 0;
   static constexpr uint32_t DOUBLE_TAP_MS = 280;
 
+  bool scanActive_ = false;
+  int scanDirection_ = 0;
+  uint32_t scanNextAt_ = 0;
+  uint8_t scanDwellSeconds_ = 2;
+  static constexpr uint32_t LONG_PRESS_MS = 650;
+
   bool wasTouched_ = false;
   uint32_t touchStartedAt_ = 0;
   int16_t touchX_ = 0;
@@ -137,6 +233,7 @@ private:
   String wifiPasswordEntry_;
   bool wifiSelectedOpen_ = false;
   bool wifiApRunning_ = false;
+  bool webServerEnabled_ = true;
   String wifiApSsid_;
   wl_status_t wifiStatusSeen_ = WL_IDLE_STATUS;
   int wifiScanCount_ = 0;
@@ -185,14 +282,18 @@ private:
   void drawMode();
   void drawAudio();
   void drawBrightness();
+  void drawScanDwell();
   void drawSettings();
   void drawG106Connection();
   void drawWiFiSettings();
   void drawWiFiScan();
   void drawWiFiPassword();
+  void drawWebInterface();
   void drawSources();
   void drawPotaSource();
   void drawPotaSpots();
+  void drawSotaSource();
+  void drawSotaSpots();
   void drawWiFiPasswordInputLine();
   void drawAbout();
   void drawAboutContent();
@@ -214,9 +315,11 @@ private:
   void row(const Rect& r, const char* label, const char* value = nullptr);
   void backButton();
   void separator(int16_t y);
+  void drawWaiting(const String& detail);
   void cycleTheme();
   void applyBrightness();
   void setBrightness(uint8_t percent, bool persist = true);
+  void setScanDwellSeconds(uint8_t seconds, bool persist = true);
 
   void beginWiFi();
   void wifiTick();
@@ -233,6 +336,9 @@ private:
   void fetchPotaSpots();
   void loadPotaSpot(int index);
   void stepPotaSpot(int direction);
+  void fetchSotaSpots();
+  void loadSotaSpot(int index);
+  void stepSotaSpot(int direction);
   String wifiStatusText() const;
   String wifiDetailText() const;
   void applyThemeIndex();
@@ -253,6 +359,8 @@ private:
   bool memoryHasTag(const Memory& memory, const String& tag) const;
   int workingPositionForDbIndex(int dbIndex) const;
   void stepWorkingMemory(int direction);
+  void startScan(int direction);
+  void stopScan();
   void openMemoryEditorForCurrent();
   void openMemoryEditor(int dbIndex);
   void commitMemoryTextEntry();

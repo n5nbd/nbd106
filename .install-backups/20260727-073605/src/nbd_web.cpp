@@ -1,0 +1,544 @@
+#include "nbd_web.h"
+
+#include <ArduinoJson.h>
+#include <WiFi.h>
+#include <algorithm>
+#include <vector>
+#include <cstring>
+
+namespace nbd {
+
+namespace {
+
+const char WEB_PAGE[] PROGMEM = R"HTML(<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>NBD106</title>
+<style>
+:root{--bg:#f4f4f4;--panel:#fff;--ink:#111;--dim:#666;--line:#111;--soft:#ddd;--danger:#a00000}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1080px;margin:auto;padding:8px}.box{background:var(--panel);border:2px solid var(--line);border-radius:5px;padding:10px;margin-bottom:8px}
+.head{display:flex;align-items:center;gap:8px}.brand{font-weight:850;letter-spacing:.06em;font-size:1.15rem}.sub{color:var(--dim);font-size:.78rem}.spacer{flex:1}
+.nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.nav button{flex:1;min-width:72px}
+button,input,select,textarea{font:inherit;border:2px solid var(--line);background:#fff;color:#111;border-radius:4px;padding:9px}
+button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.primary{background:#111;color:#fff}.danger{border-color:var(--danger)!important;color:var(--danger)!important}
+.screen{display:none}.screen.active{display:block}.status{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.status .box{margin:0}.big{font-size:1.18rem;font-weight:850;margin-top:3px;white-space:nowrap}
+.section-title{font-weight:850;letter-spacing:.05em;margin-bottom:7px}.toolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.msg{font-size:.78rem;color:var(--dim);margin-left:auto}
+.list{margin-top:8px;max-height:68vh;overflow:auto}.memrow{display:grid;grid-template-columns:1.05fr .8fr .55fr;gap:8px;align-items:center;border:2px solid var(--line);background:#fff;border-radius:5px;padding:9px;margin-bottom:7px;cursor:pointer}
+.memname{font-weight:800}.memfreq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:800}.memmode{text-align:right;font-weight:750}.memtags{grid-column:1/-1;color:var(--dim);font-size:.76rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tags-head{display:flex;align-items:center;gap:6px;margin-bottom:7px}.tags-head .section-title{margin:0}.tagcloud{display:flex;flex-wrap:wrap;gap:6px}.tagcloud button{min-height:36px;padding:6px 9px}.tagcloud button.selected{background:#111;color:#fff}
+.editor{display:none}.editor.active{display:block}.editor-grid{display:grid;grid-template-columns:1fr 1fr .65fr;gap:7px}.field{margin-bottom:7px}.field label{display:block;font-size:.7rem;color:var(--dim);font-weight:800;margin:0 0 2px 2px}.field input,.field select,.field textarea{width:100%}.field textarea{min-height:82px;resize:vertical}.actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.actions button{min-width:92px}
+.settings-row,.source-row{display:flex;align-items:center;gap:8px;border-top:1px solid var(--soft);padding:11px 2px}.settings-row:first-of-type,.source-row:first-of-type{border-top:0}.settings-row b,.source-row b{flex:1}.value{color:var(--dim);text-align:right}
+.note{color:var(--dim);font-size:.82rem;line-height:1.35}.empty{text-align:center;color:var(--dim);padding:26px}
+.freq-control{display:grid;grid-template-columns:1fr auto;gap:7px;align-items:end}.freq-control input{width:100%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.35rem;font-weight:850}
+.modebar{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}.modebar button{padding:7px 3px;min-width:0}.operate-buttons{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
+.g106-panel{display:none}.g106-panel.active{display:block}
+@media(max-width:700px){.wrap{padding:6px}.status{grid-template-columns:1fr 1fr}.memrow{grid-template-columns:1fr .65fr}.memmode{grid-column:2}.memtags{grid-column:1/-1}.editor-grid{grid-template-columns:1fr}.list{max-height:none}.actions button{flex:1}.nav button{min-width:0}.big{font-size:1.05rem}.modebar{grid-template-columns:repeat(3,1fr)}}
+</style>
+</head>
+<body><div class="wrap">
+<div class="box">
+  <div class="head"><div><div class="brand">NBD106</div><div class="sub">G106 Radio Controller</div></div><div class="spacer"></div><div class="sub" id="net"></div></div>
+  <div class="nav">
+    <button id="nav-operate" onclick="showScreen('operate')">OPERATE</button>
+    <button id="nav-mem" onclick="showScreen('mem')">MEM</button>
+    <button id="nav-sources" onclick="showScreen('sources')">SOURCES</button>
+    <button id="nav-settings" onclick="showScreen('settings')">SET</button>
+  </div>
+</div>
+
+<div id="operate" class="screen">
+  <div class="status" id="status"></div>
+  <div class="box">
+    <div class="section-title">OPERATE</div>
+    <div class="freq-control"><div class="field" style="margin:0"><label>FREQUENCY</label><input id="radioFreq" inputmode="decimal" autocomplete="off"></div><button class="primary" onclick="setFrequency()">SET</button></div>
+    <div class="modebar" id="modebar" style="margin-top:8px"></div>
+    <div class="operate-buttons"><button id="vfoBtn" onclick="vfoButton()">VFO A</button><button onclick="showScreen('mem')">MEM</button></div>
+    <div class="note" id="radioMsg" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<div id="mem" class="screen">
+  <div id="memBrowser">
+    <div class="box">
+      <div class="tags-head"><div class="section-title">MEMORIES</div><div class="spacer"></div><button id="logicBtn" onclick="toggleLogic()">AND</button></div>
+      <div class="tagcloud" id="tagcloud"></div>
+      <div class="toolbar" style="margin-top:8px"><button onclick="clearTags()">CLEAR</button><button class="primary" onclick="newMemory()">NEW</button><button onclick="loadMemories()">REFRESH</button><span class="msg" id="memmsg"></span></div>
+    </div>
+    <div class="list" id="memories"></div>
+  </div>
+
+  <div id="memEditor" class="editor">
+    <div class="box">
+      <div class="head"><button onclick="cancelEditor()">BACK</button><div class="section-title" style="margin:0">MEMORY EDITOR</div><div class="spacer"></div></div>
+      <div class="editor-grid" style="margin-top:8px">
+        <div class="field"><label>NAME</label><input id="e-name" maxlength="23"></div>
+        <div class="field"><label>FREQUENCY Hz</label><input id="e-freq" inputmode="numeric"></div>
+        <div class="field"><label>MODE</label><select id="e-mode"></select></div>
+      </div>
+      <div class="field"><label>TAGS</label><input id="e-tags" maxlength="39"></div>
+      <div class="field"><label>NOTES</label><textarea id="e-notes" maxlength="111"></textarea></div>
+      <div class="actions"><button onclick="cancelEditor()">CANCEL</button><button id="tuneBtn" onclick="tuneEditing()">TUNE</button><button id="deleteBtn" class="danger" onclick="deleteEditing()">DELETE</button><button class="primary" onclick="saveEditing()">SAVE</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="sources" class="screen">
+  <div class="box"><div class="section-title">SOURCES</div>
+    <div class="source-row"><b>SD MEMORIES</b><span class="value">ACTIVE / LOAD</span></div>
+    <div class="source-row"><b>POTA</b><span class="value">CYD SOURCE CONTROL</span></div>
+    <div class="source-row"><b>DX CLUSTER</b><span class="value">PLANNED</span></div>
+    <div class="source-row"><b>SOTA</b><span class="value">PLANNED</span></div>
+  </div>
+</div>
+
+<div id="settings" class="screen">
+  <div class="box"><div class="section-title">SETTINGS</div>
+    <div class="settings-row"><b>Theme</b><span class="value">HC INVERTED</span></div>
+    <div class="settings-row"><b>Brightness</b><span class="value">CYD CONTROL</span></div>
+    <div class="settings-row"><b>Wi-Fi</b><span class="value" id="wifiSetting">...</span></div>
+    <div class="settings-row" onclick="showScreen('sources')" style="cursor:pointer"><b>Sources</b><span class="value">POTA &gt;</span></div>
+    <div class="settings-row"><b>Web Interface</b><span class="value" id="webSetting">ACTIVE</span></div>
+    <div class="settings-row"><b>Audio</b><span class="value">CYD CONTROL</span></div>
+    <div class="settings-row" onclick="showG106Settings()" style="cursor:pointer"><b>G106 Connection</b><span class="value" id="g106Setting">P3 / 19200 &gt;</span></div>
+    <div class="settings-row"><b>Touch Calibration</b><span class="value">CYD ONLY</span></div>
+    <div class="settings-row" onclick="showScreen('about')" style="cursor:pointer"><b>About</b><span class="value">&gt;</span></div>
+  </div>
+
+  <div id="g106Panel" class="g106-panel box">
+    <div class="head"><button onclick="hideG106Settings()">BACK</button><div class="section-title" style="margin:0">G106 CONNECTION</div><div class="spacer"></div></div>
+    <div class="settings-row"><b>CAT link</b><button id="linkBtn" onclick="toggleLink()">LINK OFF</button></div>
+    <div class="settings-row"><b>Radio status</b><span class="value" id="g106Status">OFFLINE</span></div>
+    <div class="toolbar" style="margin-top:8px"><button onclick="syncRadio()">SYNC NOW</button></div>
+    <div class="note">The browser and CYD share the same CAT link state.</div>
+  </div>
+</div>
+
+<div id="about" class="screen">
+  <div class="box"><div class="head"><button onclick="showScreen('settings')">BACK</button><div class="section-title" style="margin:0">ABOUT</div></div>
+    <div style="margin-top:14px;font-weight:850;font-size:1.25rem">NBD106</div>
+    <div class="note" style="margin-top:6px">G106 Radio Controller</div>
+    <div class="note" style="margin-top:18px">Mark Zimmerman, N5NBD</div>
+    <div class="note">Firmware 0.0.52-dev</div>
+  </div>
+</div>
+</div>
+<script>
+let memories=[], status={}, selectedTags=[], filterLogic='AND', editing=null, freqEditing=false, workingSignature='';
+const modes=['LSB','USB','LSB-D','USB-D','AM','CW'];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtHz=h=>{h=Number(h)||0;let s=String(h).padStart(8,'0');return s.slice(0,-6)+'.'+s.slice(-6,-3)+'.'+s.slice(-3)};
+function showScreen(name){document.querySelectorAll('.screen').forEach(x=>x.classList.remove('active'));document.getElementById(name).classList.add('active');['operate','mem','sources','settings'].forEach(n=>document.getElementById('nav-'+n)?.classList.toggle('active',n===name));if(name==='mem')cancelEditor(false);if(name!=='settings')hideG106Settings()}
+function statusBox(k,v){return `<div class="box"><div class="sub">${esc(k)}</div><div class="big">${esc(v)}</div></div>`}
+function renderModes(){document.getElementById('modebar').innerHTML=modes.map(m=>`<button class="${status.mode===m?'active':''}" onclick='setMode(${JSON.stringify(m)})'>${m}</button>`).join('')}
+function updateRadioControls(){if(!freqEditing)document.getElementById('radioFreq').value=fmtHz(status.frequencyHz||0);document.getElementById('vfoBtn').textContent=status.vfo||'VFO ?';document.getElementById('vfoBtn').classList.toggle('active',!status.memoryActive);renderModes();document.getElementById('linkBtn').textContent=status.g106Link?'LINK ON':'LINK OFF';document.getElementById('linkBtn').classList.toggle('active',!!status.g106Link);document.getElementById('g106Status').textContent=status.g106Connected?'G106 OK':'OFFLINE';document.getElementById('g106Setting').textContent=(status.g106Link?'LINK ON':'LINK OFF')+' / P3 / 19200 >'}
+async function loadStatus(){try{let r=await fetch('/api/status',{cache:'no-store'});status=await r.json();document.getElementById('status').innerHTML=statusBox('FREQUENCY',fmtHz(status.frequencyHz||0))+statusBox('MODE',status.mode||'?')+statusBox('VFO',status.memoryActive?'MEM':(status.vfo||'?'))+statusBox('RADIO',status.g106Connected?'G106 OK':'OFFLINE');document.getElementById('net').textContent=status.ip||'NO NETWORK';document.getElementById('wifiSetting').textContent=status.wifiConnected?(status.ssid+' / '+status.ip):'DISCONNECTED';document.getElementById('webSetting').textContent=status.ip||'ACTIVE';updateRadioControls();applySharedWorkingState()}catch(e){document.getElementById('status').innerHTML=statusBox('STATUS','UNAVAILABLE')}}
+function parseFrequency(s){s=String(s||'').trim();if(!s)return 0;if(s.includes('.')){let p=s.split('.').filter(x=>x.length);if(p.length===2&&p[0].length<=2)return Number(p[0])*1000000+Number((p[1]+'000000').slice(0,6));let n=Number(p.join(''));return Number.isFinite(n)?n:0}if(!/^\d+$/.test(s))return 0;if(s.length<=8)return Number(s)*Math.pow(10,8-s.length);return Number(s)}
+async function postJson(url,body={}){let r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let t=await r.text();if(!r.ok)throw Error(t||('HTTP '+r.status));return t}
+async function setFrequency(){try{let hz=parseFrequency(document.getElementById('radioFreq').value);if(!hz)throw Error('Invalid frequency');await postJson('/api/radio/frequency',{frequencyHz:hz});freqEditing=false;document.getElementById('radioMsg').textContent='Frequency set';await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
+async function setMode(mode){try{await postJson('/api/radio/mode',{mode});document.getElementById('radioMsg').textContent='Mode '+mode;await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
+async function vfoButton(){try{await postJson('/api/radio/vfo');await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
+async function toggleLink(){try{await postJson('/api/radio/link',{enabled:!status.g106Link});await loadStatus()}catch(e){alert(e.message)}}
+async function syncRadio(){try{await postJson('/api/radio/sync');await loadStatus()}catch(e){alert(e.message)}}
+function showG106Settings(){document.getElementById('g106Panel').classList.add('active')}
+function hideG106Settings(){document.getElementById('g106Panel').classList.remove('active')}
+function applySharedWorkingState(){
+  const serverTags=Array.isArray(status.activeTags)?status.activeTags:[];
+  const serverLogic=status.filterLogic==='OR'?'OR':'AND';
+  const sig=(status.workingSource||'')+'|'+serverLogic+'|'+serverTags.join(',');
+  if(sig===workingSignature)return;
+  workingSignature=sig;
+  selectedTags=[...serverTags];
+  filterLogic=serverLogic;
+  renderTagCloud();
+  renderMemories();
+}
+async function setSharedFilter(tags,logic){
+  try{
+    await postJson('/api/memory/filter',{tags,logic});
+    workingSignature='';
+    await loadStatus();
+  }catch(e){
+    alert(e.message);
+    workingSignature='';
+    await loadStatus();
+  }
+}
+function normalizeTags(s){return String(s||'').replace(/[,;]/g,' ').split(/\s+/).map(x=>x.trim()).filter(Boolean).map(x=>x.startsWith('#')?x.toUpperCase():('#'+x.toUpperCase()))}
+function naturalTagSort(a,b){let A=a.replace(/^#/,'').toUpperCase(),B=b.replace(/^#/,'').toUpperCase();let ma=A.match(/^(\d+)/),mb=B.match(/^(\d+)/);if(ma&&mb){let d=Number(ma[1])-Number(mb[1]);if(d)return d}if(ma&&!mb)return -1;if(!ma&&mb)return 1;return A.localeCompare(B,undefined,{numeric:true,sensitivity:'base'})}
+function allTags(){let s=new Set();memories.forEach(m=>normalizeTags(m.tags).forEach(t=>s.add(t)));return [...s].sort(naturalTagSort)}
+function renderTagCloud(){let tags=allTags();document.getElementById('tagcloud').innerHTML=tags.length?tags.map(t=>`<button class="${selectedTags.includes(t)?'selected':''}" onclick='toggleTag(${JSON.stringify(t)})'>${esc(t)}</button>`).join(''):'<span class="note">No tags yet</span>';document.getElementById('logicBtn').textContent=filterLogic}
+function toggleTag(t){let next=selectedTags.includes(t)?selectedTags.filter(x=>x!==t):[...selectedTags,t];setSharedFilter(next,filterLogic)}
+function clearTags(){setSharedFilter([],filterLogic)}
+function toggleLogic(){setSharedFilter(selectedTags,filterLogic==='AND'?'OR':'AND')}
+function passes(m){if(!selectedTags.length)return true;let own=normalizeTags(m.tags);return filterLogic==='AND'?selectedTags.every(t=>own.includes(t)):selectedTags.some(t=>own.includes(t))}
+async function loadMemories(){let r=await fetch('/api/memories',{cache:'no-store'});if(!r.ok)throw Error(await r.text());memories=await r.json();renderTagCloud();renderMemories()}
+function memoryRow(m){return `<div class="memrow" onclick="openEditor(${m.id})"><div class="memname">${esc(m.name||'(unnamed)')}</div><div class="memfreq">${fmtHz(m.frequencyHz)}</div><div class="memmode">${esc(m.mode)}</div><div class="memtags">${esc(m.tags||'')}</div></div>`}
+function renderMemories(){let view=memories.filter(passes);document.getElementById('memories').innerHTML=view.length?view.map(memoryRow).join(''):'<div class="empty">No matching memories</div>';let source=status.workingSource||'SD MEMORIES';let n=Number.isFinite(Number(status.workingCount))?status.workingCount:view.length;document.getElementById('memmsg').textContent=`${source}: ${n} / ${memories.length}`}
+function editorModeOptions(mode){return modes.map(x=>`<option ${x===mode?'selected':''}>${x}</option>`).join('')}
+function openEditor(id){let m=memories.find(x=>x.id===id);if(!m)return;editing={...m};showEditor()}
+function newMemory(){editing={id:0,frequencyHz:status.frequencyHz||0,mode:status.mode||'USB',name:'',tags:selectedTags.join(' '),notes:''};showEditor()}
+function showEditor(){document.getElementById('memBrowser').style.display='none';document.getElementById('memEditor').classList.add('active');document.getElementById('e-name').value=editing.name||'';document.getElementById('e-freq').value=editing.frequencyHz||0;document.getElementById('e-mode').innerHTML=editorModeOptions(editing.mode||'USB');document.getElementById('e-tags').value=editing.tags||'';document.getElementById('e-notes').value=editing.notes||'';document.getElementById('deleteBtn').style.display=editing.id?'inline-block':'none';document.getElementById('tuneBtn').style.display=editing.id?'inline-block':'none';setTimeout(()=>document.getElementById('e-name').focus(),0)}
+function cancelEditor(showBrowser=true){editing=null;document.getElementById('memEditor').classList.remove('active');document.getElementById('memBrowser').style.display='block';if(showBrowser)renderMemories()}
+async function saveEditing(){if(!editing)return;let body={id:editing.id,frequencyHz:Number(document.getElementById('e-freq').value),mode:document.getElementById('e-mode').value,name:document.getElementById('e-name').value,tags:document.getElementById('e-tags').value,notes:document.getElementById('e-notes').value};let r=await fetch('/api/memory/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let t=await r.text();if(!r.ok){alert(t);return}cancelEditor(false);await loadMemories()}
+async function tuneEditing(){if(!editing||!editing.id)return;try{await postJson('/api/memory/tune',{id:editing.id});cancelEditor(false);showScreen('operate');workingSignature='';await loadStatus()}catch(e){alert(e.message)}}
+async function deleteEditing(){if(!editing||!editing.id)return;if(!confirm('Delete this memory?'))return;let r=await fetch('/api/memory/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:editing.id})});let t=await r.text();if(!r.ok){alert(t);return}cancelEditor(false);await loadMemories()}
+async function reloadAll(){await Promise.all([loadStatus(),loadMemories()])}
+document.getElementById('radioFreq').addEventListener('focus',()=>freqEditing=true);document.getElementById('radioFreq').addEventListener('blur',()=>freqEditing=false);document.getElementById('radioFreq').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();setFrequency()}});
+showScreen('operate');reloadAll();setInterval(loadStatus,1200);
+</script></body></html>)HTML";
+
+} // namespace
+
+NbdWeb::NbdWeb(NbdUi& ui, G106Controller& g106) : ui_(ui), g106_(g106) {}
+
+void NbdWeb::begin() {
+  server_.on("/", HTTP_GET, [this]() { handleRoot(); });
+  server_.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
+  server_.on("/api/memories", HTTP_GET, [this]() { handleMemories(); });
+  server_.on("/api/memory/save", HTTP_POST, [this]() { handleSaveMemory(); });
+  server_.on("/api/memory/delete", HTTP_POST, [this]() { handleDeleteMemory(); });
+  server_.on("/api/radio/frequency", HTTP_POST, [this]() { handleRadioFrequency(); });
+  server_.on("/api/radio/mode", HTTP_POST, [this]() { handleRadioMode(); });
+  server_.on("/api/radio/vfo", HTTP_POST, [this]() { handleRadioVfo(); });
+  server_.on("/api/radio/link", HTTP_POST, [this]() { handleRadioLink(); });
+  server_.on("/api/radio/sync", HTTP_POST, [this]() { handleRadioSync(); });
+  server_.on("/api/memory/filter", HTTP_POST, [this]() { handleMemoryFilter(); });
+  server_.on("/api/memory/tune", HTTP_POST, [this]() { handleTuneMemory(); });
+  server_.onNotFound([this]() { handleNotFound(); });
+  server_.begin();
+  started_ = true;
+  Serial.println("[web] HTTP server listening on port 80");
+}
+
+void NbdWeb::tick() {
+  if (started_) server_.handleClient();
+}
+
+void NbdWeb::handleRoot() {
+  server_.send_P(200, "text/html; charset=utf-8", WEB_PAGE);
+}
+
+void NbdWeb::handleStatus() {
+  const AppState& s = ui_.appState();
+  JsonDocument doc;
+  doc["frequencyHz"] = s.frequencyHz;
+  doc["mode"] = modeLabel(s.mode);
+  doc["vfo"] = s.activeVfo == 0 ? "VFO A" : "VFO B";
+  doc["memoryActive"] = s.activeMemory >= 0;
+  doc["g106Connected"] = g106_.connected();
+  doc["g106Link"] = g106_.linkEnabled();
+  doc["wifiConnected"] = WiFi.status() == WL_CONNECTED;
+  doc["ssid"] = WiFi.status() == WL_CONNECTED ? WiFi.SSID() : String();
+  doc["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String();
+
+  doc["workingSource"] = ui_.workingSourceName();
+  doc["filterLogic"] = ui_.tagFilterOr() ? "OR" : "AND";
+  JsonArray activeTags = doc["activeTags"].to<JsonArray>();
+  for (const String& tag : ui_.activeTags()) {
+    activeTags.add(String("#") + tag);
+  }
+  doc["workingCount"] = ui_.workingMemoryCount();
+  doc["workingOverflow"] = ui_.workingMemoryOverflow();
+  doc["workingPosition"] = ui_.workingPosition();
+
+  String out;
+  serializeJson(doc, out);
+  server_.send(200, "application/json", out);
+}
+
+String NbdWeb::jsonEscape(const char* text) {
+  String out;
+  if (!text) return out;
+  for (const char* p = text; *p; ++p) {
+    switch (*p) {
+      case '\\': out += "\\\\"; break;
+      case '"': out += "\\\""; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (static_cast<uint8_t>(*p) < 0x20) out += ' ';
+        else out += *p;
+        break;
+    }
+  }
+  return out;
+}
+
+void NbdWeb::handleMemories() {
+  const MemoryStore& store = ui_.memoryStore();
+  std::vector<size_t> order;
+  order.reserve(store.count());
+  for (size_t i = 0; i < store.count(); ++i) order.push_back(i);
+  std::sort(order.begin(), order.end(), [&store](size_t a, size_t b) {
+    const Memory* ma = store.get(a);
+    const Memory* mb = store.get(b);
+    if (!ma || !mb) return a < b;
+    if (ma->frequencyHz != mb->frequencyHz) return ma->frequencyHz < mb->frequencyHz;
+    return ma->id < mb->id;
+  });
+
+  server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server_.send(200, "application/json", "");
+  server_.sendContent("[");
+  bool first = true;
+  for (size_t idx : order) {
+    const Memory* m = store.get(idx);
+    if (!m) continue;
+    String item;
+    item.reserve(300);
+    if (!first) item += ',';
+    first = false;
+    item += "{\"id\":" + String(m->id);
+    item += ",\"frequencyHz\":" + String(m->frequencyHz);
+    item += ",\"mode\":\"" + String(modeLabel(m->mode)) + "\"";
+    item += ",\"name\":\"" + jsonEscape(m->name) + "\"";
+    item += ",\"tags\":\"" + jsonEscape(m->tags) + "\"";
+    item += ",\"notes\":\"" + jsonEscape(m->notes) + "\"";
+    item += ",\"favorite\":" + String(m->favorite ? "true" : "false") + "}";
+    server_.sendContent(item);
+  }
+  server_.sendContent("]");
+  server_.sendContent("");
+}
+
+bool NbdWeb::parseMode(const char* text, G106Mode& mode) {
+  if (!text) return false;
+  if (!strcmp(text, "LSB")) mode = G106Mode::LSB;
+  else if (!strcmp(text, "USB")) mode = G106Mode::USB;
+  else if (!strcmp(text, "LSB-D")) mode = G106Mode::LSB_D;
+  else if (!strcmp(text, "USB-D")) mode = G106Mode::USB_D;
+  else if (!strcmp(text, "AM")) mode = G106Mode::AM;
+  else if (!strcmp(text, "CW")) mode = G106Mode::CW;
+  else return false;
+  return true;
+}
+
+int NbdWeb::findMemoryById(uint32_t id) const {
+  const MemoryStore& store = ui_.memoryStore();
+  for (size_t i = 0; i < store.count(); ++i) {
+    const Memory* m = store.get(i);
+    if (m && m->id == id) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+void NbdWeb::handleSaveMemory() {
+  if (!server_.hasArg("plain")) {
+    server_.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  const DeserializationError err = deserializeJson(doc, server_.arg("plain"));
+  if (err) {
+    server_.send(400, "text/plain", String("Invalid JSON: ") + err.c_str());
+    return;
+  }
+
+  Memory m{};
+  const uint32_t id = doc["id"] | 0U;
+  m.id = id;
+  m.frequencyHz = doc["frequencyHz"] | 0U;
+  if (m.frequencyHz == 0) {
+    server_.send(400, "text/plain", "Frequency must be greater than zero");
+    return;
+  }
+  if (!parseMode(doc["mode"] | "", m.mode)) {
+    server_.send(400, "text/plain", "Unsupported mode");
+    return;
+  }
+  strlcpy(m.name, doc["name"] | "", sizeof(m.name));
+  strlcpy(m.tags, doc["tags"] | "", sizeof(m.tags));
+  strlcpy(m.notes, doc["notes"] | "", sizeof(m.notes));
+  m.favorite = doc["favorite"] | false;
+
+  MemoryStore& store = ui_.memoryStore();
+  bool ok = false;
+  if (id == 0) {
+    ok = store.append(m);
+  } else {
+    const int index = findMemoryById(id);
+    if (index < 0) {
+      server_.send(404, "text/plain", "Memory ID not found");
+      return;
+    }
+    ok = store.update(static_cast<size_t>(index), m);
+  }
+
+  if (!ok) {
+    server_.send(409, "text/plain", "Save failed. Frequency may already exist or SD write failed.");
+    return;
+  }
+
+  ui_.webMemoryStoreChanged();
+  Serial.printf("[web] memory saved id=%lu freq=%lu\n",
+                static_cast<unsigned long>(id), static_cast<unsigned long>(m.frequencyHz));
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleDeleteMemory() {
+  if (!server_.hasArg("plain")) {
+    server_.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server_.arg("plain"))) {
+    server_.send(400, "text/plain", "Invalid JSON");
+    return;
+  }
+  const uint32_t id = doc["id"] | 0U;
+  const int index = findMemoryById(id);
+  if (index < 0) {
+    server_.send(404, "text/plain", "Memory ID not found");
+    return;
+  }
+  if (!ui_.memoryStore().erase(static_cast<size_t>(index))) {
+    server_.send(500, "text/plain", "Delete failed; SD database unchanged");
+    return;
+  }
+  ui_.webMemoryStoreChanged();
+  Serial.printf("[web] memory deleted id=%lu\n", static_cast<unsigned long>(id));
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleRadioFrequency() {
+  if (!server_.hasArg("plain")) {
+    server_.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server_.arg("plain"))) {
+    server_.send(400, "text/plain", "Invalid JSON");
+    return;
+  }
+  const uint32_t hz = doc["frequencyHz"] | 0U;
+  if (hz == 0) {
+    server_.send(400, "text/plain", "Frequency must be greater than zero");
+    return;
+  }
+  ui_.webSetFrequency(hz);
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleRadioMode() {
+  if (!server_.hasArg("plain")) {
+    server_.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server_.arg("plain"))) {
+    server_.send(400, "text/plain", "Invalid JSON");
+    return;
+  }
+  G106Mode mode;
+  if (!parseMode(doc["mode"] | "", mode)) {
+    server_.send(400, "text/plain", "Unsupported mode");
+    return;
+  }
+  ui_.webSetMode(mode);
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleRadioVfo() {
+  ui_.webVfoButtonPressed();
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleRadioLink() {
+  if (!server_.hasArg("plain")) {
+    server_.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, server_.arg("plain"))) {
+    server_.send(400, "text/plain", "Invalid JSON");
+    return;
+  }
+  const bool enabled = doc["enabled"] | false;
+  ui_.webSetG106Link(enabled);
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleRadioSync() {
+  ui_.webSyncG106();
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleMemoryFilter() {
+  if (!server_.hasArg("plain")) {
+    server_.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+
+  JsonDocument doc;
+  if (deserializeJson(doc, server_.arg("plain"))) {
+    server_.send(400, "text/plain", "Invalid JSON");
+    return;
+  }
+
+  std::vector<String> tags;
+  JsonArrayConst array = doc["tags"].as<JsonArrayConst>();
+  for (JsonVariantConst value : array) {
+    const char* raw = value.as<const char*>();
+    if (raw && *raw) tags.push_back(String(raw));
+  }
+
+  String logic = doc["logic"] | "AND";
+  logic.toUpperCase();
+  if (logic != "AND" && logic != "OR") {
+    server_.send(400, "text/plain", "logic must be AND or OR");
+    return;
+  }
+
+  ui_.webSetMemoryFilter(tags, logic == "OR");
+
+  JsonDocument response;
+  response["ok"] = true;
+  response["logic"] = ui_.tagFilterOr() ? "OR" : "AND";
+  JsonArray responseTags = response["tags"].to<JsonArray>();
+  for (const String& tag : ui_.activeTags()) {
+    responseTags.add(String("#") + tag);
+  }
+  response["workingCount"] = ui_.workingMemoryCount();
+
+  String out;
+  serializeJson(response, out);
+  server_.send(200, "application/json", out);
+}
+
+void NbdWeb::handleTuneMemory() {
+  if (!server_.hasArg("plain")) {
+    server_.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+
+  JsonDocument doc;
+  if (deserializeJson(doc, server_.arg("plain"))) {
+    server_.send(400, "text/plain", "Invalid JSON");
+    return;
+  }
+
+  const uint32_t id = doc["id"] | 0U;
+  if (id == 0) {
+    server_.send(400, "text/plain", "Missing memory id");
+    return;
+  }
+
+  const int index = findMemoryById(id);
+  if (index < 0) {
+    server_.send(404, "text/plain", "Memory not found");
+    return;
+  }
+
+  ui_.webTuneMemory(index);
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleNotFound() {
+  server_.send(404, "text/plain", "NBD106: not found");
+}
+
+} // namespace nbd

@@ -1,0 +1,50 @@
+NBD106 G106 console examples
+
+HELP / STATE
+------------
+g106 help
+g106 state
+
+GENERATE QUERY FRAMES
+---------------------
+g106 getfreq
+g106 getmode
+
+GENERATE SET FRAMES
+-------------------
+g106 setfreq 14074000
+g106 setmode usb-d
+
+Expected selected-VFO frequency query:
+FE FE 70 E0 25 00 FD
+
+Expected selected-VFO mode/data query:
+FE FE 70 E0 26 00 FD
+
+FAKE G106 REPLIES
+-----------------
+14.074.000 Hz:
+g106 rxhex FE FE E0 70 25 00 00 40 07 14 00 FD
+
+USB-D:
+g106 rxhex FE FE E0 70 26 00 01 01 01 FD
+
+7.074.000 Hz:
+g106 rxhex FE FE E0 70 25 00 00 40 07 07 00 FD
+
+LSB:
+g106 rxhex FE FE E0 70 26 00 00 00 01 FD
+
+REAL RADIO
+----------
+Actual radio writes remain disabled until:
+g106 link on
+
+Disable them again with:
+g106 link off
+
+# v018 hardware-link synchronization
+g106 link on
+g106 sync
+g106 state
+g106 link off
