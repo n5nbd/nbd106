@@ -8,7 +8,7 @@ namespace nbd {
 
 class OnScreenKeyboard {
 public:
-  enum class Action : uint8_t { None, Character, Backspace, Clear, Join };
+  enum class Action : uint8_t { None, Character, Backspace, CursorLeft, CursorRight, Clear, Join };
 
   struct Result {
     Action action = Action::None;
@@ -17,9 +17,11 @@ public:
 
   void reset();
   void draw(TFT_eSPI& tft, const Theme& theme, const String& value, const char* actionLabel = "JOIN") const;
-  void drawInputLine(TFT_eSPI& tft, const Theme& theme, const String& value,
+  void drawInputLine(TFT_eSPI& tft, const Theme& theme, const String& value, size_t cursorIndex,
                      int16_t x, int16_t y, int16_t maxWidth,
                      const char* placeholder = nullptr, bool cursorVisible = true) const;
+  size_t cursorIndexFromTap(TFT_eSPI& tft, const String& value, size_t cursorIndex,
+                            int16_t tapX, int16_t x, int16_t maxWidth) const;
   Result hit(int16_t x, int16_t y);
 
 private:

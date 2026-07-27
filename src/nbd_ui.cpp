@@ -1,5 +1,7 @@
 #include "nbd_ui.h"
 #include <Preferences.h>
+#include <ArduinoJson.h>
+#include <SD.h>
 #include <algorithm>
 
 namespace nbd {
@@ -32,6 +34,9 @@ constexpr int KEYPAD_TOP = 94;
 constexpr int KEY_H = 48;
 
 constexpr uint32_t MIN_TUNE_HZ = 1;
+constexpr uint8_t BACKLIGHT_PWM_CHANNEL = 7;
+constexpr uint32_t BACKLIGHT_PWM_HZ = 5000;
+constexpr uint8_t BACKLIGHT_PWM_BITS = 8;
 
 // Calibration targets are intentionally inset so they can be tapped accurately.
 // The solver below must account for these real screen coordinates; the old code
@@ -71,6 +76,20 @@ void NbdUi::begin() {
     applyThemeIndex();
     Serial.printf("[ui] theme=%s\n", theme_.name);
   }
+
+  {
+    Preferences prefs;
+    if (prefs.begin("nbd-ui", true)) {
+      brightnessPercent_ = prefs.getUChar("bright", 100);
+      prefs.end();
+    }
+    if (brightnessPercent_ < 10 || brightnessPercent_ > 100) brightnessPercent_ = 100;
+    applyBrightness();
+  }
+
+  // Four-second product splash: same content as About, minus its header row.
+  drawBootSplash();
+  delay(4000);
 
   if (!touchCalStore_.load(touchCal_)) {
     // v023+: calibration is optional. Start from the known-good CYD baseline.
@@ -362,11 +381,13 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       if (y >= 112 && y < 154) {
         memoryTextField_ = MemoryTextField::Name;
         memoryTextEntry_ = editMemory_.name;
+        memoryTextCursor_ = memoryTextEntry_.length();
         osk_.reset();
         go(Screen::MemoryTextEdit);
       } else if (y >= 160 && y < 202) {
         memoryTextField_ = MemoryTextField::Tags;
         memoryTextEntry_ = editMemory_.tags;
+        memoryTextCursor_ = memoryTextEntry_.length();
         osk_.reset();
         go(Screen::MemoryTextEdit);
       } else if (y >= 208 && y < 250) {
@@ -380,19 +401,40 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       break;
 
     case Screen::MemoryTextEdit: {
+      if (y >= 38 && y < 79) {
+        memoryTextCursor_ = osk_.cursorIndexFromTap(tft_, memoryTextEntry_, memoryTextCursor_, x, 6, W - 12);
+        textCursorVisible_ = true;
+        textCursorToggleAt_ = millis() + 500;
+        drawMemoryTextInputLine();
+        break;
+      }
+
       OnScreenKeyboard::Result r = osk_.hit(x, y);
       if (r.action == OnScreenKeyboard::Action::Character) {
         const size_t maxLen = memoryTextField_ == MemoryTextField::Name ? sizeof(editMemory_.name) - 1 : sizeof(editMemory_.tags) - 1;
-        if (memoryTextEntry_.length() < maxLen) memoryTextEntry_ += r.character;
+        if (memoryTextEntry_.length() < maxLen) {
+          memoryTextEntry_ = memoryTextEntry_.substring(0, memoryTextCursor_) + String(r.character) + memoryTextEntry_.substring(memoryTextCursor_);
+          ++memoryTextCursor_;
+        }
       } else if (r.action == OnScreenKeyboard::Action::Backspace) {
-        if (memoryTextEntry_.length()) memoryTextEntry_.remove(memoryTextEntry_.length() - 1);
+        if (memoryTextCursor_ > 0 && memoryTextEntry_.length()) {
+          memoryTextEntry_.remove(memoryTextCursor_ - 1, 1);
+          --memoryTextCursor_;
+        }
+      } else if (r.action == OnScreenKeyboard::Action::CursorLeft) {
+        if (memoryTextCursor_ > 0) --memoryTextCursor_;
+      } else if (r.action == OnScreenKeyboard::Action::CursorRight) {
+        if (memoryTextCursor_ < memoryTextEntry_.length()) ++memoryTextCursor_;
       } else if (r.action == OnScreenKeyboard::Action::Clear) {
         memoryTextEntry_ = "";
+        memoryTextCursor_ = 0;
       } else if (r.action == OnScreenKeyboard::Action::Join) {
         commitMemoryTextEntry();
         go(Screen::MemoryEdit);
         break;
       }
+      textCursorVisible_ = true;
+      textCursorToggleAt_ = millis() + 500;
       drawMemoryTextEdit();
       break;
     }
@@ -487,8 +529,10 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       if (rowIndex == 0) {
         cycleTheme();
         drawSettings();
-      } else if (rowIndex == 1 || rowIndex == 4) {
-        placeholderTitle_ = rowIndex == 1 ? "Brightness" : "Web Interface";
+      } else if (rowIndex == 1) {
+        go(Screen::Brightness);
+      } else if (rowIndex == 4) {
+        placeholderTitle_ = "Web Interface";
         go(Screen::Placeholder);
       } else if (rowIndex == 2) {
         go(Screen::WiFiSettings);
@@ -505,6 +549,20 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       }
       break;
     }
+
+    case Screen::Brightness:
+      if (y >= 86 && y < 138) {
+        if (x < 80) setBrightness(max(10, static_cast<int>(brightnessPercent_) - 10));
+        else if (x > 160) setBrightness(min(100, static_cast<int>(brightnessPercent_) + 10));
+        drawBrightness();
+      } else if (y >= 166 && y < 210) {
+        if (x < 60) setBrightness(25);
+        else if (x < 120) setBrightness(50);
+        else if (x < 180) setBrightness(75);
+        else setBrightness(100);
+        drawBrightness();
+      }
+      break;
 
     case Screen::WiFiSettings:
       if (y >= 74 && y < 116) {
@@ -540,16 +598,37 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       break;
 
     case Screen::WiFiPassword: {
+      if (y >= 51 && y < 80) {
+        wifiPasswordCursor_ = osk_.cursorIndexFromTap(tft_, wifiPasswordEntry_, wifiPasswordCursor_, x, 8, W - 16);
+        textCursorVisible_ = true;
+        textCursorToggleAt_ = millis() + 500;
+        drawWiFiPasswordInputLine();
+        break;
+      }
+
       auto result = osk_.hit(x, y);
       switch (result.action) {
         case OnScreenKeyboard::Action::Character:
-          if (wifiPasswordEntry_.length() < 63) wifiPasswordEntry_ += result.character;
+          if (wifiPasswordEntry_.length() < 63) {
+            wifiPasswordEntry_ = wifiPasswordEntry_.substring(0, wifiPasswordCursor_) + String(result.character) + wifiPasswordEntry_.substring(wifiPasswordCursor_);
+            ++wifiPasswordCursor_;
+          }
           break;
         case OnScreenKeyboard::Action::Backspace:
-          if (wifiPasswordEntry_.length()) wifiPasswordEntry_.remove(wifiPasswordEntry_.length() - 1);
+          if (wifiPasswordCursor_ > 0 && wifiPasswordEntry_.length()) {
+            wifiPasswordEntry_.remove(wifiPasswordCursor_ - 1, 1);
+            --wifiPasswordCursor_;
+          }
+          break;
+        case OnScreenKeyboard::Action::CursorLeft:
+          if (wifiPasswordCursor_ > 0) --wifiPasswordCursor_;
+          break;
+        case OnScreenKeyboard::Action::CursorRight:
+          if (wifiPasswordCursor_ < wifiPasswordEntry_.length()) ++wifiPasswordCursor_;
           break;
         case OnScreenKeyboard::Action::Clear:
           wifiPasswordEntry_ = "";
+          wifiPasswordCursor_ = 0;
           break;
         case OnScreenKeyboard::Action::Join:
           connectSelectedWiFi();
@@ -558,6 +637,8 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
         case OnScreenKeyboard::Action::None:
           break;
       }
+      textCursorVisible_ = true;
+      textCursorToggleAt_ = millis() + 500;
       drawWiFiPassword();
       break;
     }
@@ -667,6 +748,34 @@ void NbdUi::cycleTheme() {
   Serial.printf("[ui] theme=%s\n", theme_.name);
 }
 
+void NbdUi::applyBrightness() {
+  static bool pwmReady = false;
+  if (!pwmReady) {
+    ledcSetup(BACKLIGHT_PWM_CHANNEL, BACKLIGHT_PWM_HZ, BACKLIGHT_PWM_BITS);
+    ledcAttachPin(board::TFT_BACKLIGHT, BACKLIGHT_PWM_CHANNEL);
+    pwmReady = true;
+  }
+  const uint32_t duty = (static_cast<uint32_t>(brightnessPercent_) * 255UL) / 100UL;
+  ledcWrite(BACKLIGHT_PWM_CHANNEL, duty);
+  Serial.printf("[display] brightness=%u%% duty=%lu\n",
+                brightnessPercent_, static_cast<unsigned long>(duty));
+}
+
+void NbdUi::setBrightness(uint8_t percent, bool persist) {
+  if (percent < 10) percent = 10;
+  if (percent > 100) percent = 100;
+  brightnessPercent_ = percent;
+  applyBrightness();
+
+  if (persist) {
+    Preferences prefs;
+    if (prefs.begin("nbd-ui", false)) {
+      prefs.putUChar("bright", brightnessPercent_);
+      prefs.end();
+    }
+  }
+}
+
 void NbdUi::goBack() {
   if (screen_ == Screen::MemoryDetail || screen_ == Screen::MemoryEdit) {
     go(detailReturn_);
@@ -679,7 +788,7 @@ void NbdUi::goBack() {
   } else if (screen_ == Screen::TagFilter) {
     go(Screen::Memories);
   } else if (screen_ == Screen::About || screen_ == Screen::Placeholder ||
-             screen_ == Screen::G106Connection || screen_ == Screen::WiFiSettings ||
+             screen_ == Screen::Brightness || screen_ == Screen::G106Connection || screen_ == Screen::WiFiSettings ||
              screen_ == Screen::Sources) {
     go(Screen::Settings);
   } else if (screen_ == Screen::PotaSource) {
@@ -1129,6 +1238,7 @@ void NbdUi::draw() {
     case Screen::TagFilter:    drawTagFilter(); break;
     case Screen::Mode:         drawMode(); break;
     case Screen::Audio:        drawAudio(); break;
+    case Screen::Brightness:   drawBrightness(); break;
     case Screen::Settings:     drawSettings(); break;
     case Screen::G106Connection: drawG106Connection(); break;
     case Screen::WiFiSettings: drawWiFiSettings(); break;
@@ -1630,7 +1740,7 @@ void NbdUi::drawMemoryEdit() {
 
 void NbdUi::drawMemoryTextInputLine() {
   tft_.fillRect(0, 38, W, 39, theme_.colors.background);
-  osk_.drawInputLine(tft_, theme_, memoryTextEntry_, 6, 55, W - 12, nullptr, textCursorVisible_);
+  osk_.drawInputLine(tft_, theme_, memoryTextEntry_, memoryTextCursor_, 6, 55, W - 12, nullptr, textCursorVisible_);
   separator(78);
 }
 
@@ -1756,6 +1866,33 @@ void NbdUi::beginWiFi() {
     prefs.end();
   }
 
+  // NVS remains the fast primary store, but the SD card carries a durable
+  // backup so a firmware flash cannot force the operator to retype a Wi-Fi
+  // password on the tiny keyboard.  If NVS is empty, restore from SD.  If
+  // NVS has credentials, make sure the SD mirror is present and current.
+  String sdSsid;
+  String sdPassword;
+  const bool haveSdCredentials = loadWiFiCredentialsFromSd(sdSsid, sdPassword);
+  if (!wifiSavedSsid_.length() && haveSdCredentials) {
+    wifiSavedSsid_ = sdSsid;
+    wifiSavedPassword_ = sdPassword;
+    Preferences restorePrefs;
+    if (restorePrefs.begin("nbd-wifi", false)) {
+      restorePrefs.putString("ssid", wifiSavedSsid_);
+      restorePrefs.putString("pass", wifiSavedPassword_);
+      restorePrefs.end();
+      Serial.printf("[wifi] restored saved network from SD: %s\n", wifiSavedSsid_.c_str());
+    } else {
+      Serial.printf("[wifi] SD credentials loaded for %s, but NVS restore failed\n",
+                    wifiSavedSsid_.c_str());
+    }
+  } else if (wifiSavedSsid_.length() &&
+             (!haveSdCredentials || sdSsid != wifiSavedSsid_ || sdPassword != wifiSavedPassword_)) {
+    if (saveWiFiCredentialsToSd(wifiSavedSsid_, wifiSavedPassword_)) {
+      Serial.printf("[wifi] mirrored saved network to SD: %s\n", wifiSavedSsid_.c_str());
+    }
+  }
+
   const uint64_t chip = ESP.getEfuseMac();
   char apName[24];
   snprintf(apName, sizeof(apName), "NBD106-%06lX",
@@ -1857,6 +1994,7 @@ void NbdUi::selectWiFiNetwork(int index) {
   wifiSelectedSsid_ = wifiScanSsid_[index];
   wifiSelectedOpen_ = wifiScanOpen_[index];
   wifiPasswordEntry_ = "";
+  wifiPasswordCursor_ = 0;
   osk_.reset();
 
   Serial.printf("[wifi] selected: %s security=%s\n",
@@ -1870,6 +2008,108 @@ void NbdUi::selectWiFiNetwork(int index) {
   }
 }
 
+bool NbdUi::loadWiFiCredentialsFromSd(String& ssid, String& password) {
+  static constexpr const char* WIFI_PATH = "/nbd106/wifi.json";
+  static constexpr const char* BAK_PATH = "/nbd106/wifi.bak";
+  if (!memoryStore_.storageReady()) return false;
+
+  auto loadPath = [&](const char* path) -> bool {
+    if (!SD.exists(path)) return false;
+    File file = SD.open(path, FILE_READ);
+    if (!file) {
+      Serial.printf("[wifi] could not open SD credential file: %s\n", path);
+      return false;
+    }
+
+    JsonDocument doc;
+    const DeserializationError err = deserializeJson(doc, file);
+    file.close();
+    if (err) {
+      Serial.printf("[wifi] SD credential parse failed %s: %s\n", path, err.c_str());
+      return false;
+    }
+
+    const int schema = doc["schema"] | 0;
+    const char* storedSsid = doc["ssid"] | "";
+    const char* storedPassword = doc["password"] | "";
+    if (schema != 1 || !storedSsid || !storedSsid[0]) {
+      Serial.printf("[wifi] SD credential file invalid: %s\n", path);
+      return false;
+    }
+
+    ssid = storedSsid;
+    password = storedPassword ? storedPassword : "";
+    return true;
+  };
+
+  if (loadPath(WIFI_PATH)) return true;
+  if (loadPath(BAK_PATH)) {
+    Serial.println("[wifi] recovered credentials from SD backup");
+    return true;
+  }
+  return false;
+}
+
+bool NbdUi::saveWiFiCredentialsToSd(const String& ssid, const String& password) {
+  static constexpr const char* DIR = "/nbd106";
+  static constexpr const char* WIFI_PATH = "/nbd106/wifi.json";
+  static constexpr const char* TMP_PATH = "/nbd106/wifi.tmp";
+  static constexpr const char* BAK_PATH = "/nbd106/wifi.bak";
+
+  if (!memoryStore_.storageReady() || !ssid.length()) return false;
+  if (!SD.exists(DIR) && !SD.mkdir(DIR)) {
+    Serial.println("[wifi] could not create SD settings directory");
+    return false;
+  }
+
+  if (SD.exists(TMP_PATH)) SD.remove(TMP_PATH);
+  File file = SD.open(TMP_PATH, FILE_WRITE);
+  if (!file) {
+    Serial.println("[wifi] could not create SD credential temp file");
+    return false;
+  }
+
+  JsonDocument doc;
+  doc["schema"] = 1;
+  doc["ssid"] = ssid;
+  doc["password"] = password;
+  const size_t written = serializeJsonPretty(doc, file);
+  file.flush();
+  file.close();
+  if (!written) {
+    SD.remove(TMP_PATH);
+    Serial.println("[wifi] failed writing SD credential backup");
+    return false;
+  }
+
+  if (SD.exists(BAK_PATH)) SD.remove(BAK_PATH);
+  if (SD.exists(WIFI_PATH) && !SD.rename(WIFI_PATH, BAK_PATH)) {
+    SD.remove(TMP_PATH);
+    Serial.println("[wifi] could not rotate SD credential backup");
+    return false;
+  }
+
+  if (!SD.rename(TMP_PATH, WIFI_PATH)) {
+    if (SD.exists(BAK_PATH) && !SD.exists(WIFI_PATH)) SD.rename(BAK_PATH, WIFI_PATH);
+    Serial.println("[wifi] could not install SD credential backup");
+    return false;
+  }
+
+  return true;
+}
+
+void NbdUi::removeWiFiCredentialsFromSd() {
+  if (!memoryStore_.storageReady()) return;
+  static constexpr const char* PATHS[] = {
+    "/nbd106/wifi.json",
+    "/nbd106/wifi.tmp",
+    "/nbd106/wifi.bak"
+  };
+  for (const char* path : PATHS) {
+    if (SD.exists(path)) SD.remove(path);
+  }
+}
+
 void NbdUi::saveWiFiCredentials(const String& ssid, const String& password) {
   Preferences prefs;
   if (prefs.begin("nbd-wifi", false)) {
@@ -1879,6 +2119,12 @@ void NbdUi::saveWiFiCredentials(const String& ssid, const String& password) {
   }
   wifiSavedSsid_ = ssid;
   wifiSavedPassword_ = password;
+
+  if (!saveWiFiCredentialsToSd(ssid, password)) {
+    Serial.println("[wifi] warning: credentials saved to NVS but SD backup was not updated");
+  } else {
+    Serial.printf("[wifi] credentials saved to NVS + SD: %s\n", ssid.c_str());
+  }
 }
 
 void NbdUi::connectSelectedWiFi() {
@@ -1904,9 +2150,11 @@ void NbdUi::forgetWiFiCredentials() {
   wifiSavedPassword_ = "";
   wifiSelectedSsid_ = "";
   wifiPasswordEntry_ = "";
+  wifiPasswordCursor_ = 0;
+  removeWiFiCredentialsFromSd();
   WiFi.disconnect(true, false);
   WiFi.mode(wifiApRunning_ ? WIFI_AP_STA : WIFI_STA);
-  Serial.println("[wifi] saved station credentials forgotten");
+  Serial.println("[wifi] saved station credentials forgotten from NVS + SD");
 }
 
 void NbdUi::drawWiFiSettings() {
@@ -1973,7 +2221,7 @@ void NbdUi::drawWiFiScan() {
 
 void NbdUi::drawWiFiPasswordInputLine() {
   tft_.fillRect(0, 51, W, 28, theme_.colors.background);
-  osk_.drawInputLine(tft_, theme_, wifiPasswordEntry_, 8, 65, W - 16, "Password", textCursorVisible_);
+  osk_.drawInputLine(tft_, theme_, wifiPasswordEntry_, wifiPasswordCursor_, 8, 65, W - 16, "Password", textCursorVisible_);
 }
 
 void NbdUi::drawWiFiPassword() {
@@ -2115,13 +2363,32 @@ void NbdUi::stepPotaSpot(int direction) {
   drawOperate();
 }
 
+void NbdUi::drawBrightness() {
+  clear();
+  header("BRIGHTNESS");
+
+  text("DISPLAY BACKLIGHT", W / 2, 58, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  button(Rect{8, 88, 62, 48}, "-10", false);
+  text(String(brightnessPercent_) + "%", W / 2, 112, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
+  button(Rect{170, 88, 62, 48}, "+10", false);
+
+  text("PRESETS", W / 2, 156, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+  button(Rect{4, 168, 54, 42}, "25", brightnessPercent_ == 25);
+  button(Rect{62, 168, 54, 42}, "50", brightnessPercent_ == 50);
+  button(Rect{120, 168, 54, 42}, "75", brightnessPercent_ == 75);
+  button(Rect{178, 168, 58, 42}, "100", brightnessPercent_ == 100);
+
+  text("Saved automatically", W / 2, 240, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
+}
+
 void NbdUi::drawSettings() {
   clear();
   header("SETTINGS");
 
   constexpr int ROW_H = 30;
   row(Rect{0, 42 + ROW_H * 0, W, ROW_H}, "Theme", theme_.name);
-  row(Rect{0, 42 + ROW_H * 1, W, ROW_H}, "Brightness", "100%");
+  String bright = String(brightnessPercent_) + "%";
+  row(Rect{0, 42 + ROW_H * 1, W, ROW_H}, "Brightness", bright.c_str());
   String wifiValue = wifiStatusText();
   row(Rect{0, 42 + ROW_H * 2, W, ROW_H}, "Wi-Fi", wifiValue.c_str());
   row(Rect{0, 42 + ROW_H * 3, W, ROW_H}, "Sources", "POTA >");
@@ -2163,14 +2430,11 @@ void NbdUi::drawG106Connection() {
        W / 2, 302, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
 }
 
-void NbdUi::drawAbout() {
-  clear();
-  header("ABOUT");
-
+void NbdUi::drawAboutContent() {
   text("NBD106", W / 2, 60, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
   text("G106 Radio Controller", W / 2, 86, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
 
-  text("Firmware  0.0.43-dev", 12, 120, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+  text("Firmware  0.0.47-dev", 12, 120, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
   text("Hardware  CYD", 12, 142, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
 
   text("Designed by", W / 2, 184, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
@@ -2178,6 +2442,17 @@ void NbdUi::drawAbout() {
 
   text("Software developed with", W / 2, 245, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
   text("OpenAI / ChatGPT", W / 2, 267, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
+}
+
+void NbdUi::drawBootSplash() {
+  clear();
+  drawAboutContent();
+}
+
+void NbdUi::drawAbout() {
+  clear();
+  header("ABOUT");
+  drawAboutContent();
 }
 
 void NbdUi::drawPlaceholder() {

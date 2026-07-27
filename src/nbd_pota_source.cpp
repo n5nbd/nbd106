@@ -70,7 +70,7 @@ bool PotaSource::fetch(const String& bandFilterIn, const String& modeFilterIn) {
     status_ = "POTA CONNECTION FAILED";
     return false;
   }
-  http.addHeader("User-Agent", "NBD106/0.0.45");
+  http.addHeader("User-Agent", "NBD106/0.0.47");
   const int code = http.GET();
   if (code != HTTP_CODE_OK) {
     status_ = String("POTA HTTP ") + code;

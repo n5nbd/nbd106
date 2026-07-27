@@ -42,6 +42,7 @@ private:
     TagFilter,
     Mode,
     Audio,
+    Brightness,
     Settings,
     G106Connection,
     WiFiSettings,
@@ -108,6 +109,8 @@ private:
   enum class MemoryTextField : uint8_t { Name, Tags };
   MemoryTextField memoryTextField_ = MemoryTextField::Name;
   String memoryTextEntry_;
+  size_t memoryTextCursor_ = 0;
+  size_t wifiPasswordCursor_ = 0;
   bool textCursorVisible_ = true;
   uint32_t textCursorToggleAt_ = 0;
   int pendingMemory_ = -1;
@@ -125,6 +128,7 @@ private:
   bool freqEntryStarted_ = false;
   bool entryError_ = false;
   String placeholderTitle_;
+  uint8_t brightnessPercent_ = 100;
 
   OnScreenKeyboard osk_;
   String wifiSavedSsid_;
@@ -180,6 +184,7 @@ private:
   void drawTagFilter();
   void drawMode();
   void drawAudio();
+  void drawBrightness();
   void drawSettings();
   void drawG106Connection();
   void drawWiFiSettings();
@@ -190,6 +195,8 @@ private:
   void drawPotaSpots();
   void drawWiFiPasswordInputLine();
   void drawAbout();
+  void drawAboutContent();
+  void drawBootSplash();
   void drawPlaceholder();
   void drawTouchCalibration();
 
@@ -208,6 +215,8 @@ private:
   void backButton();
   void separator(int16_t y);
   void cycleTheme();
+  void applyBrightness();
+  void setBrightness(uint8_t percent, bool persist = true);
 
   void beginWiFi();
   void wifiTick();
@@ -217,6 +226,9 @@ private:
   void selectWiFiNetwork(int index);
   void connectSelectedWiFi();
   void saveWiFiCredentials(const String& ssid, const String& password);
+  bool loadWiFiCredentialsFromSd(String& ssid, String& password);
+  bool saveWiFiCredentialsToSd(const String& ssid, const String& password);
+  void removeWiFiCredentialsFromSd();
   void forgetWiFiCredentials();
   void fetchPotaSpots();
   void loadPotaSpot(int index);

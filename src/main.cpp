@@ -19,7 +19,7 @@ void setup() {
   delay(250);
 
   Serial.println();
-  Serial.println("NBD106 UI bootstrap v0.0.34");
+  Serial.println("NBD106 UI bootstrap v0.0.47");
   Serial.println("Target: ESP32-2432S028R / CYD");
   Serial.println("Native UI: 240x320 portrait");
   Serial.println("Theme: NBD Amber");

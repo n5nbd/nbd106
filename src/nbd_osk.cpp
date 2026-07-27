@@ -5,7 +5,40 @@ namespace nbd {
 namespace {
 constexpr int16_t KEY_Y0 = 88;
 constexpr int16_t KEY_H = 35;
-constexpr int16_t KEY_GAP = 2;
+
+struct VisibleWindow {
+  size_t start = 0;
+  size_t end = 0;
+};
+
+VisibleWindow visibleWindow(TFT_eSPI& tft, const String& value, size_t cursorIndex, int16_t maxWidth) {
+  VisibleWindow w;
+  const size_t len = value.length();
+  if (cursorIndex > len) cursorIndex = len;
+  const int16_t available = (maxWidth - 3 > 8) ? (maxWidth - 3) : 8;
+
+  // Keep the insertion point visible by advancing the left edge only as far
+  // as necessary, then use any remaining room to show text to its right.
+  while (w.start < cursorIndex &&
+         tft.textWidth(value.substring(w.start, cursorIndex)) > available) {
+    ++w.start;
+  }
+
+  w.end = cursorIndex;
+  while (w.end < len) {
+    String candidate = value.substring(w.start, w.end + 1);
+    if (tft.textWidth(candidate) > available) break;
+    ++w.end;
+  }
+
+  // If there is room to reveal more context on the left, do so.
+  while (w.start > 0) {
+    String candidate = value.substring(w.start - 1, w.end);
+    if (tft.textWidth(candidate) > available) break;
+    --w.start;
+  }
+  return w;
+}
 }
 
 void OnScreenKeyboard::reset() {
@@ -44,44 +77,53 @@ char OnScreenKeyboard::rowChar(int row, int col) const {
 }
 
 void OnScreenKeyboard::drawInputLine(TFT_eSPI& tft, const Theme& theme, const String& value,
-                                     int16_t x, int16_t y, int16_t maxWidth,
+                                     size_t cursorIndex, int16_t x, int16_t y, int16_t maxWidth,
                                      const char* placeholder, bool cursorVisible) const {
   tft.setTextFont(theme.fonts.small);
   tft.setTextDatum(ML_DATUM);
 
-  String shown = value;
-  const int16_t cursorGap = 4;
-  const int16_t cursorWidth = 2;
-  const int16_t available = maxWidth - cursorGap - cursorWidth;
-  while (shown.length() && tft.textWidth(shown) > available) {
-    shown.remove(0, 1);
-  }
-
+  if (cursorIndex > value.length()) cursorIndex = value.length();
+  const VisibleWindow win = visibleWindow(tft, value, cursorIndex, maxWidth);
   const bool hasValue = value.length() > 0;
-  const String painted = hasValue ? shown : String(placeholder ? placeholder : "");
+  const String shown = hasValue ? value.substring(win.start, win.end)
+                                : String(placeholder ? placeholder : "");
   const uint16_t fg = hasValue ? theme.colors.primary : theme.colors.textDim;
   tft.setTextColor(fg, theme.colors.background);
-  if (painted.length()) tft.drawString(painted, x, y);
+  if (shown.length()) tft.drawString(shown, x, y);
 
   if (cursorVisible) {
     int16_t cursorX = x;
-    if (hasValue && shown.length()) cursorX += tft.textWidth(shown);
-    // A visible bar after the actual text makes trailing/skipped spaces obvious.
-    cursorX += cursorGap;
-    if (cursorX > x + maxWidth - cursorWidth) cursorX = x + maxWidth - cursorWidth;
-    tft.fillRect(cursorX, y - 8, cursorWidth, 17, theme.colors.primary);
+    if (hasValue && cursorIndex >= win.start) {
+      cursorX += tft.textWidth(value.substring(win.start, cursorIndex));
+    }
+    if (cursorX > x + maxWidth - 2) cursorX = x + maxWidth - 2;
+    tft.fillRect(cursorX, y - 9, 2, 18, theme.colors.primary);
   }
 }
 
+size_t OnScreenKeyboard::cursorIndexFromTap(TFT_eSPI& tft, const String& value, size_t cursorIndex,
+                                            int16_t tapX, int16_t x, int16_t maxWidth) const {
+  if (cursorIndex > value.length()) cursorIndex = value.length();
+  const VisibleWindow win = visibleWindow(tft, value, cursorIndex, maxWidth);
+  if (tapX <= x) return win.start;
+
+  int16_t prevX = x;
+  for (size_t i = win.start; i < win.end; ++i) {
+    const int16_t nextX = x + tft.textWidth(value.substring(win.start, i + 1));
+    const int16_t midpoint = prevX + (nextX - prevX) / 2;
+    if (tapX < midpoint) return i;
+    prevX = nextX;
+  }
+  return win.end;
+}
+
 void OnScreenKeyboard::draw(TFT_eSPI& tft, const Theme& theme, const String& value, const char* actionLabel) const {
-  // Row 0: 10 keys x 24 px.
   for (int c = 0; c < 10; ++c) {
     char ch = rowChar(0, c);
     if (!ch) continue;
     drawKey(tft, theme, c * 24 + 1, KEY_Y0, 22, KEY_H, String(ch));
   }
 
-  // Row 1: centered, up to 10 keys.
   int row1Count = 0;
   while (rowChar(1, row1Count)) ++row1Count;
   if (row1Count > 0) {
@@ -93,7 +135,6 @@ void OnScreenKeyboard::draw(TFT_eSPI& tft, const Theme& theme, const String& val
     }
   }
 
-  // Row 2: mode/shift, characters, backspace.
   const int16_t y2 = KEY_Y0 + 76;
   String modeLabel;
   switch (layout_) {
@@ -116,13 +157,15 @@ void OnScreenKeyboard::draw(TFT_eSPI& tft, const Theme& theme, const String& val
   }
   drawKey(tft, theme, 201, y2, 38, KEY_H, "<-");
 
-  // Bottom row: layout toggle, space, clear, join.
+  // Bottom row adds explicit cursor movement without sacrificing SPACE/CLEAR.
   const int16_t y3 = KEY_Y0 + 114;
   const bool alpha = layout_ == Layout::Lower || layout_ == Layout::Upper;
-  drawKey(tft, theme, 1, y3, 48, 38, alpha ? "123" : "ABC");
-  drawKey(tft, theme, 51, y3, 76, 38, "SPACE");
-  drawKey(tft, theme, 129, y3, 50, 38, "CLR");
-  drawKey(tft, theme, 181, y3, 58, 38, actionLabel ? actionLabel : "OK", true);
+  drawKey(tft, theme,   1, y3, 38, 38, alpha ? "123" : "ABC");
+  drawKey(tft, theme,  41, y3, 28, 38, "<");
+  drawKey(tft, theme,  71, y3, 62, 38, "SPACE");
+  drawKey(tft, theme, 135, y3, 28, 38, ">");
+  drawKey(tft, theme, 165, y3, 32, 38, "CLR");
+  drawKey(tft, theme, 199, y3, 40, 38, actionLabel ? actionLabel : "OK", true);
 }
 
 OnScreenKeyboard::Result OnScreenKeyboard::hit(int16_t x, int16_t y) {
@@ -171,13 +214,17 @@ OnScreenKeyboard::Result OnScreenKeyboard::hit(int16_t x, int16_t y) {
     return out;
   }
 
-  if (x < 50) {
+  if (x < 40) {
     layout_ = (layout_ == Layout::Lower || layout_ == Layout::Upper)
                 ? Layout::Symbols1 : Layout::Lower;
-  } else if (x < 128) {
+  } else if (x < 70) {
+    out.action = Action::CursorLeft;
+  } else if (x < 134) {
     out.action = Action::Character;
     out.character = ' ';
-  } else if (x < 180) {
+  } else if (x < 164) {
+    out.action = Action::CursorRight;
+  } else if (x < 198) {
     out.action = Action::Clear;
   } else {
     out.action = Action::Join;

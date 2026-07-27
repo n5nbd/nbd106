@@ -1,3 +1,11 @@
+## v047
+
+- Added dual persistence for station Wi-Fi credentials. NVS remains primary and `/nbd106/wifi.json` on the SD card is the durable backup.
+- On boot, an empty NVS Wi-Fi configuration is automatically restored from the SD backup and written back to NVS.
+- Existing NVS credentials are mirrored to SD automatically when the backup is missing or stale.
+- Forget Saved Network now removes both NVS credentials and SD backup files.
+- Wi-Fi SD writes use a temp/backup/rename sequence to reduce corruption risk.
+
 # NBD106 Changelog
 
 ## v043
@@ -341,3 +349,14 @@ v040 - compact sorted tag filter and AND/OR mode
 - The most recent POTA pull remains cached when switching to SD MEMORIES; returning to POTA does not require an immediate refetch.
 - Sources page now shows ACTIVE / CACHED / LOAD state for SD memories and POTA.
 - DX Cluster and SOTA remain planned source slots.
+
+## v046
+
+- Added a four-second boot splash using the existing About-screen content without the About header/back row.
+- Wired Settings -> Brightness to the CYD backlight using PWM; brightness is adjustable from 10-100%, includes 25/50/75/100 presets, and persists in NVS.
+- Upgraded the reusable onscreen text editor to support a true insertion cursor instead of end-only editing.
+- Tapping the text input line now moves the cursor to the nearest visible character boundary.
+- Added explicit left/right cursor keys to the onscreen keyboard for fine positioning.
+- Character and SPACE input insert at the cursor; backspace deletes the character immediately before it.
+- Long text fields scroll horizontally as needed to keep the insertion cursor visible.
+- Cursor-aware editing applies to memory names, memory tags, and Wi-Fi password entry.
