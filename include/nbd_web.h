@@ -21,6 +21,9 @@ private:
   G106Controller& g106_;
   WebServer server_{80};
   bool started_ = false;
+  String memoryUploadBuffer_;
+  bool memoryUploadTooLarge_ = false;
+  static constexpr size_t MAX_MEMORY_UPLOAD_BYTES = 262144;
 
   void handleRoot();
   void handleStatus();
@@ -28,11 +31,15 @@ private:
   void handleWorkingList();
   void handleSaveMemory();
   void handleDeleteMemory();
+  void handleMemoryExport();
+  void handleMemoryImport(bool appendMode);
+  void handleMemoryUpload();
   void handleRadioFrequency();
   void handleRadioMode();
   void handleRadioVfo();
   void handleRadioLink();
   void handleRadioSync();
+  void handleRadioProfile();
   void handleMemoryFilter();
   void handleTuneMemory();
   void handleTuneWorking();
@@ -43,13 +50,20 @@ private:
   void handleSourcePotaFilters();
   void handleSourcePotaFetch();
   void handleSourcePotaUse();
+  void handleSourcePotaRefresh();
   void handleSourceSotaFilters();
   void handleSourceSotaFetch();
   void handleSourceSotaUse();
+  void handleSourceSotaRefresh();
   void handleConfigTheme();
   void handleConfigBrightness();
   void handleConfigAudio();
   void handleConfigScanDwell();
+  void handleWifiScan();
+  void handleWifiConnect();
+  void handleWifiForget();
+  void handleWifiAccessPoint();
+  void handleWifiHostName();
   void handleNotFound();
 
   static String jsonEscape(const char* text);

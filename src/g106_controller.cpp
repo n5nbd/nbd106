@@ -8,12 +8,18 @@ G106Controller::G106Controller(HardwareSerial& radioSerial)
     catLog_(false),
     haveFrequency_(false),
     haveMode_(false),
+    haveDataMode_(false),
     haveAfGain_(false),
     haveAttenuator_(false),
     havePreamp_(false),
     connected_(false),
+    radioModel_(RadioModel::UNKNOWN),
+    profileModel_(RadioModel::UNKNOWN),
+    radioAddress_(g106civ::G106_ADDR),
+    nextProbeAddress_(g106civ::G106_ADDR),
     frequencyHz_(0),
     mode_(G106Mode::USB),
+    dataModeOn_(false),
     afGain_(50),
     attenuatorOn_(false),
     preampOn_(false),
@@ -25,6 +31,7 @@ G106Controller::G106Controller(HardwareSerial& radioSerial)
     lastValidRxAt_(0),
     nextFrequencyPollAt_(0),
     nextModePollAt_(0),
+    pendingDataModePoll_(false),
     nextAfGainPollAt_(0),
     nextFrontEndPollAt_(0),
     pollPreampNext_(false),
@@ -63,6 +70,12 @@ void G106Controller::tick() {
 
   if (linkEnabled_ && static_cast<uint32_t>(now - lastTxAt_) >= MIN_COMMAND_GAP_MS) {
     if (!servicePendingWrites(now)) {
+      if (pendingDataModePoll_) {
+        pendingDataModePoll_ = false;
+        requestDataMode();
+        return;
+      }
+
       const bool frequencyDue =
         nextFrequencyPollAt_ == 0 || static_cast<int32_t>(now - nextFrequencyPollAt_) >= 0;
       const bool modeDue =
@@ -93,6 +106,9 @@ void G106Controller::tick() {
   if (connected_ && lastValidRxAt_ != 0 &&
       static_cast<uint32_t>(now - lastValidRxAt_) > CONNECTION_TIMEOUT_MS) {
     connected_ = false;
+    radioModel_ = RadioModel::UNKNOWN;
+    radioAddress_ = profileModel_ == RadioModel::G90 ? g106civ::G90_ADDR : g106civ::G106_ADDR;
+    nextProbeAddress_ = radioAddress_;
     ++stateRevision_;
   }
 }
@@ -120,7 +136,7 @@ bool G106Controller::servicePendingWrites(uint32_t now) {
 
   if (pendingVfoWrite_) {
     pendingVfoWrite_ = false;
-    sendFrame(g106civ::selectVfo(pendingVfoIndex_));
+    sendFrame(g106civ::selectVfo(pendingVfoIndex_, commandAddress()));
     nextFrequencyPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
     nextModePollAt_ = now + WRITE_CONFIRM_DELAY_MS + MIN_COMMAND_GAP_MS;
     return true;
@@ -129,7 +145,7 @@ bool G106Controller::servicePendingWrites(uint32_t now) {
   if (pendingFrequencyWrite_) {
     const uint32_t hz = pendingFrequencyHz_;
     pendingFrequencyWrite_ = false;
-    sendFrame(g106civ::setFrequency(hz));
+    sendFrame(g106civ::setFrequency(hz, commandAddress()));
     nextFrequencyPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
     return true;
   }
@@ -137,7 +153,8 @@ bool G106Controller::servicePendingWrites(uint32_t now) {
   if (pendingModeWrite_) {
     const G106Mode mode = pendingMode_;
     pendingModeWrite_ = false;
-    sendFrame(g106civ::setMode(mode));
+    pendingDataModePoll_ = false;
+    sendFrame(g106civ::setMode(mode, commandAddress()));
     nextModePollAt_ = now + WRITE_CONFIRM_DELAY_MS;
     return true;
   }
@@ -145,7 +162,7 @@ bool G106Controller::servicePendingWrites(uint32_t now) {
   if (pendingAfGainWrite_) {
     const uint8_t percent = pendingAfGain_;
     pendingAfGainWrite_ = false;
-    sendFrame(g106civ::setAfGain(percent));
+    sendFrame(g106civ::setAfGain(percent, commandAddress()));
     nextAfGainPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
     return true;
   }
@@ -167,14 +184,14 @@ bool G106Controller::servicePendingWrites(uint32_t now) {
 
     if (pendingFrontEnd_ == RxFrontEnd::PRE) {
       if (attenuatorOn_) {
-        sendFrame(g106civ::toggleAttenuator());
+        sendFrame(g106civ::toggleAttenuator(commandAddress()));
         attenuatorOn_ = false;
         noteFrontEndStateChange(oldKnown, oldState);
         nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
         return true;
       }
       if (!preampOn_) {
-        sendFrame(g106civ::setPreamp(true));
+        sendFrame(g106civ::setPreamp(true, commandAddress()));
         preampOn_ = true;
         pendingFrontEndWrite_ = false;
         noteFrontEndStateChange(oldKnown, oldState);
@@ -183,14 +200,14 @@ bool G106Controller::servicePendingWrites(uint32_t now) {
       }
     } else if (pendingFrontEnd_ == RxFrontEnd::ATT) {
       if (preampOn_) {
-        sendFrame(g106civ::setPreamp(false));
+        sendFrame(g106civ::setPreamp(false, commandAddress()));
         preampOn_ = false;
         noteFrontEndStateChange(oldKnown, oldState);
         nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
         return true;
       }
       if (!attenuatorOn_) {
-        sendFrame(g106civ::toggleAttenuator());
+        sendFrame(g106civ::toggleAttenuator(commandAddress()));
         attenuatorOn_ = true;
         pendingFrontEndWrite_ = false;
         noteFrontEndStateChange(oldKnown, oldState);
@@ -199,14 +216,14 @@ bool G106Controller::servicePendingWrites(uint32_t now) {
       }
     } else {
       if (preampOn_) {
-        sendFrame(g106civ::setPreamp(false));
+        sendFrame(g106civ::setPreamp(false, commandAddress()));
         preampOn_ = false;
         noteFrontEndStateChange(oldKnown, oldState);
         nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
         return true;
       }
       if (attenuatorOn_) {
-        sendFrame(g106civ::toggleAttenuator());
+        sendFrame(g106civ::toggleAttenuator(commandAddress()));
         attenuatorOn_ = false;
         pendingFrontEndWrite_ = false;
         noteFrontEndStateChange(oldKnown, oldState);
@@ -231,7 +248,7 @@ void G106Controller::selectVfo(uint8_t index) {
 }
 
 void G106Controller::requestFrequency() {
-  sendFrame(g106civ::getFrequency());
+  sendFrame(g106civ::getFrequency(commandAddress()));
 }
 
 void G106Controller::setFrequency(uint32_t hz) {
@@ -244,7 +261,14 @@ void G106Controller::setFrequency(uint32_t hz) {
 }
 
 void G106Controller::requestMode() {
-  sendFrame(g106civ::getMode());
+  sendFrame(g106civ::getMode(commandAddress()));
+  // Follow the base-mode query with the G90/G106 data-mode query. 0x04
+  // alone cannot distinguish USB from USB-D or LSB from LSB-D.
+  pendingDataModePoll_ = true;
+}
+
+void G106Controller::requestDataMode() {
+  sendFrame(g106civ::getDataMode(commandAddress()));
 }
 
 void G106Controller::setMode(G106Mode mode) {
@@ -257,7 +281,7 @@ void G106Controller::setMode(G106Mode mode) {
 }
 
 void G106Controller::requestAfGain() {
-  sendFrame(g106civ::getAfGain());
+  sendFrame(g106civ::getAfGain(commandAddress()));
 }
 
 void G106Controller::setAfGain(uint8_t percent) {
@@ -270,12 +294,13 @@ void G106Controller::setAfGain(uint8_t percent) {
 }
 
 void G106Controller::requestAttenuator() {
-  sendFrame(g106civ::getAttenuator());
+  sendFrame(g106civ::getAttenuator(commandAddress()));
 }
 
 void G106Controller::requestPreamp() {
-  sendFrame(g106civ::getPreamp());
+  sendFrame(g106civ::getPreamp(commandAddress()));
 }
+
 
 void G106Controller::requestFrontEnd() {
   haveAttenuator_ = false;
@@ -326,9 +351,13 @@ void G106Controller::setLinkEnabled(bool enabled) {
     pendingVfoWrite_ = false;
     pendingFrequencyWrite_ = false;
     pendingModeWrite_ = false;
+    pendingDataModePoll_ = false;
     pendingAfGainWrite_ = false;
     pendingFrontEndWrite_ = false;
     lastValidRxAt_ = 0;
+    radioModel_ = profileModel_;
+    radioAddress_ = profileModel_ == RadioModel::G90 ? g106civ::G90_ADDR : g106civ::G106_ADDR;
+    nextProbeAddress_ = radioAddress_;
     if (connected_) {
       connected_ = false;
       ++stateRevision_;
@@ -362,6 +391,29 @@ void G106Controller::receiveByte(uint8_t b) {
   }
 }
 
+uint8_t G106Controller::commandAddress() {
+  if (profileModel_ == RadioModel::G106) return g106civ::G106_ADDR;
+  if (profileModel_ == RadioModel::G90) return g106civ::G90_ADDR;
+  if (connected_) return radioAddress_;
+  const uint8_t address = nextProbeAddress_;
+  nextProbeAddress_ = (nextProbeAddress_ == g106civ::G106_ADDR) ? g106civ::G90_ADDR : g106civ::G106_ADDR;
+  return address;
+}
+
+void G106Controller::setRadioProfile(RadioModel model) {
+  if (model != RadioModel::UNKNOWN && model != RadioModel::G106 && model != RadioModel::G90) model = RadioModel::UNKNOWN;
+  if (profileModel_ == model) return;
+  profileModel_ = model;
+  radioModel_ = model;
+  connected_ = false;
+  haveFrequency_ = haveMode_ = haveDataMode_ = false;
+  radioAddress_ = model == RadioModel::G90 ? g106civ::G90_ADDR : g106civ::G106_ADDR;
+  nextProbeAddress_ = radioAddress_;
+  scheduleInitialPolls(millis());
+  ++stateRevision_;
+  Serial.printf("[XIEGU] radio profile=%s%s\n", model == RadioModel::UNKNOWN ? "AUTO" : radioModelLabel(model), model == RadioModel::UNKNOWN ? " (common modes)" : "");
+}
+
 void G106Controller::handleFrame(
   const uint8_t* bytes,
   size_t length,
@@ -381,9 +433,17 @@ void G106Controller::handleFrame(
     return;
   }
 
+  radioAddress_ = parsed.radioAddress;
   const bool connectionChanged = !connected_;
   connected_ = true;
   lastValidRxAt_ = millis();
+  radioModel_ = profileModel_;
+  if (connectionChanged) {
+    ++stateRevision_;
+    Serial.printf("[XIEGU] connected at CI-V address 0x%02X profile=%s\n", radioAddress_, profileModel_ == RadioModel::UNKNOWN ? "AUTO" : radioModelLabel(profileModel_));
+  }
+
+  if (parsed.isTuner) return;
 
   if (parsed.isFrequency) {
     const bool valueChanged = !haveFrequency_ || frequencyHz_ != parsed.frequencyHz;
@@ -406,21 +466,21 @@ void G106Controller::handleFrame(
   }
 
   if (parsed.isMode) {
-    const bool valueChanged = !haveMode_ || mode_ != parsed.mode;
-    mode_ = parsed.mode;
-    haveMode_ = true;
+    applyCombinedMode(parsed.mode, haveDataMode_, dataModeOn_, (catLog_ || injected) ? &out : nullptr);
+    if (connectionChanged) ++stateRevision_;
+    return;
+  }
 
-    if (valueChanged) {
-      ++modeRevision_;
-      ++stateRevision_;
-    } else if (connectionChanged) {
-      ++stateRevision_;
-    }
+  if (parsed.isDataMode) {
+    haveDataMode_ = true;
+    dataModeOn_ = parsed.dataModeOn;
 
-    if (catLog_ || injected) {
-      out.print("[G106] confirmed mode ");
-      out.println(modeLabel(mode_));
-    }
+    G106Mode baseMode = mode_;
+    if (baseMode == G106Mode::LSB_D) baseMode = G106Mode::LSB;
+    else if (baseMode == G106Mode::USB_D) baseMode = G106Mode::USB;
+
+    applyCombinedMode(baseMode, true, dataModeOn_, (catLog_ || injected) ? &out : nullptr);
+    if (connectionChanged) ++stateRevision_;
     return;
   }
 
@@ -478,6 +538,33 @@ void G106Controller::handleFrame(
   }
 }
 
+void G106Controller::applyCombinedMode(
+  G106Mode baseMode,
+  bool dataModeKnown,
+  bool dataModeOn,
+  Stream* log
+) {
+  G106Mode combined = baseMode;
+  if (dataModeKnown && dataModeOn) {
+    if (baseMode == G106Mode::LSB) combined = G106Mode::LSB_D;
+    else if (baseMode == G106Mode::USB) combined = G106Mode::USB_D;
+  }
+
+  const bool valueChanged = !haveMode_ || mode_ != combined;
+  mode_ = combined;
+  haveMode_ = true;
+
+  if (valueChanged) {
+    ++modeRevision_;
+    ++stateRevision_;
+  }
+
+  if (log) {
+    log->print("[G106] confirmed mode ");
+    log->println(modeLabel(mode_));
+  }
+}
+
 bool G106Controller::parseModeName(String s, G106Mode& mode) {
   s.trim();
   s.toLowerCase();
@@ -488,6 +575,8 @@ bool G106Controller::parseModeName(String s, G106Mode& mode) {
   if (s == "usb-d" || s == "u-d") { mode = G106Mode::USB_D; return true; }
   if (s == "am") { mode = G106Mode::AM; return true; }
   if (s == "cw") { mode = G106Mode::CW; return true; }
+  if (s == "cwr" || s == "cw-r") { mode = G106Mode::CWR; return true; }
+  if (s == "nfm" || s == "fm") { mode = G106Mode::NFM; return true; }
 
   return false;
 }
@@ -571,6 +660,10 @@ void G106Controller::printState(Stream& console) const {
 
   console.print("connected: ");
   console.println(connected_ ? "YES" : "NO");
+  console.print("radio: ");
+  console.print(radioModelLabel(radioModel_));
+  console.print(" / 0x");
+  console.println(radioAddress_, HEX);
 
   console.print("sync: frequency ");
   console.print(FREQUENCY_POLL_INTERVAL_MS);
@@ -600,7 +693,7 @@ void G106Controller::printState(Stream& console) const {
 
 void G106Controller::printHelp(Stream& console) const {
   console.println();
-  console.println("NBD106 G106 console");
+  console.println("MemPuck G-Series console");
   console.println("  g106 help");
   console.println("  g106 state");
   console.println("  g106 link on|off");
@@ -608,7 +701,7 @@ void G106Controller::printHelp(Stream& console) const {
   console.println("  g106 getfreq");
   console.println("  g106 setfreq <Hz>");
   console.println("  g106 getmode");
-  console.println("  g106 setmode lsb|lsb-d|usb|usb-d|am|cw");
+  console.println("  g106 setmode lsb|lsb-d|usb|usb-d|am|cw|cwr|nfm");
   console.println("  g106 getaf");
   console.println("  g106 setaf <0-100>");
   console.println("  g106 getfe");

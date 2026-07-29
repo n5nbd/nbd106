@@ -44,6 +44,7 @@ public:
   void webVfoButtonPressed();
   void webSetG106Link(bool enabled);
   void webSyncG106();
+  void setRadioProfile(RadioModel model);
 
   // Shared working-list state. Both the CYD and browser operate on these
   // exact filters; the browser does not maintain an independent tag session.
@@ -65,24 +66,44 @@ public:
 
   // Shared source controls for browser/CYD.
   void webSelectSdSource();
-  void webSetPotaFilters(int bandIndex, int modeIndex);
+  void webSetPotaFilters(const String& bands, const String& modes, const String& regions);
   bool webFetchPota();
+  bool webRefreshPota();
   bool webUseCachedPota();
+  void webSetPotaRefreshMinutes(uint16_t minutes);
 
-  void webSetSotaFilters(int bandIndex, int modeIndex);
+  void webSetSotaFilters(const String& bands, const String& modes, const String& regions);
   bool webFetchSota();
+  bool webRefreshSota();
   bool webUseCachedSota();
+  void webSetSotaRefreshMinutes(uint16_t minutes);
 
   int potaBandIndex() const { return potaBandIndex_; }
   int potaModeIndex() const { return potaModeIndex_; }
+  String potaBandsWeb() const { return potaBandsWeb_; }
+  String potaModesWeb() const { return potaModesWeb_; }
+  String potaRegionsWeb() const { return potaRegionsWeb_; }
   size_t potaSpotCount() const { return potaSource_.spots().size(); }
   bool potaOverflow() const { return potaSource_.overflow(); }
   String potaStatus() const { return potaSource_.status(); }
-  int sotaBandIndex() const { return sotaBandIndex_; }
-  int sotaModeIndex() const { return sotaModeIndex_; }
+  bool potaCacheValid() const { return potaSource_.cacheValid(); }
+  size_t potaCachedCount() const { return potaSource_.cachedCount(); }
+  bool potaCacheOverflow() const { return potaSource_.cacheOverflow(); }
+  uint16_t potaRefreshMinutes() const { return potaRefreshMinutes_; }
+  uint32_t potaLastRefreshAgeSeconds() const;
+  uint32_t potaNextRefreshSeconds() const;
+  String sotaBandsWeb() const { return sotaBandsWeb_; }
+  String sotaModesWeb() const { return sotaModesWeb_; }
+  String sotaRegionsWeb() const { return sotaRegionsWeb_; }
   size_t sotaSpotCount() const { return sotaSource_.spots().size(); }
   bool sotaOverflow() const { return sotaSource_.overflow(); }
   String sotaStatus() const { return sotaSource_.status(); }
+  bool sotaCacheValid() const { return sotaSource_.cacheValid(); }
+  size_t sotaCachedCount() const { return sotaSource_.cachedCount(); }
+  bool sotaCacheOverflow() const { return sotaSource_.cacheOverflow(); }
+  uint16_t sotaRefreshMinutes() const { return sotaRefreshMinutes_; }
+  uint32_t sotaLastRefreshAgeSeconds() const;
+  uint32_t sotaNextRefreshSeconds() const;
   const std::vector<SotaSpot>& workingSotaSpots() const { return sotaSource_.spots(); }
   bool workingSourceIsSota() const;
   bool scanActive() const { return scanActive_; }
@@ -104,8 +125,16 @@ public:
   bool accessPointRunning() const { return wifiApRunning_; }
   String accessPointSsid() const { return wifiApSsid_; }
   String accessPointIp() const { return wifiApRunning_ ? WiFi.softAPIP().toString() : String(); }
+  String wifiStatusText() const;
+  String wifiDetailText() const;
+  String wifiFallbackReason() const { return wifiFallbackReason_; }
+  String savedWifiSsid() const { return wifiSavedSsid_; }
+  String hostName() const { return wifiHostName_; }
+  String mdnsAddress() const { return wifiHostName_ + ".local"; }
   void webSetAccessPoint(bool enabled);
   void webForgetWiFi();
+  bool webSetWiFiCredentials(const String& ssid, const String& password);
+  bool webSetHostName(const String& hostName, String& error);
   void webSetAudio(int volume, bool muted, RxFrontEnd frontEnd);
 
   uint8_t scanDwellSeconds() const { return scanDwellSeconds_; }
@@ -171,11 +200,19 @@ private:
   int potaPage_ = 0;
   int potaBandIndex_ = 0;
   int potaModeIndex_ = 0;
+  String potaBandsWeb_ = "ALL";
+  String potaModesWeb_ = "ALL";
+  String potaRegionsWeb_ = "ALL";
+  uint16_t potaRefreshMinutes_ = 5;
+  uint32_t potaNextRefreshAt_ = 0;
   int activeSotaIndex_ = -1;
   int sotaCursor_ = 0;
   int sotaPage_ = 0;
-  int sotaBandIndex_ = 0;
-  int sotaModeIndex_ = 0;
+  String sotaBandsWeb_ = "ALL";
+  String sotaModesWeb_ = "ALL";
+  String sotaRegionsWeb_ = "ALL";
+  uint16_t sotaRefreshMinutes_ = 5;
+  uint32_t sotaNextRefreshAt_ = 0;
   enum class WorkingSource : uint8_t { Memories, Pota, Sota };
   WorkingSource workingSource_ = WorkingSource::Memories;
 
@@ -226,6 +263,10 @@ private:
   bool freqEntryStarted_ = false;
   bool entryError_ = false;
   String placeholderTitle_;
+  bool noticeModalVisible_ = false;
+  String noticeModalTitle_;
+  String noticeModalLine1_;
+  String noticeModalLine2_;
   uint8_t brightnessPercent_ = 100;
 
   OnScreenKeyboard osk_;
@@ -237,7 +278,15 @@ private:
   bool wifiApRunning_ = false;
   bool webServerEnabled_ = true;
   String wifiApSsid_;
+  String wifiHostName_;
+  bool mdnsRunning_ = false;
   wl_status_t wifiStatusSeen_ = WL_IDLE_STATUS;
+  uint32_t wifiConnectStartedAt_ = 0;
+  uint32_t wifiLastRetryAt_ = 0;
+  uint32_t wifiApRestartAt_ = 0;
+  String wifiFallbackReason_;
+  static constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 15000;
+  static constexpr uint32_t WIFI_RETRY_INTERVAL_MS = 60000;
   int wifiScanCount_ = 0;
   int wifiScanPage_ = 0;
   static constexpr int WIFI_SCAN_MAX = 16;
@@ -330,6 +379,8 @@ private:
   void backButton();
   void separator(int16_t y);
   void drawWaiting(const String& detail);
+  void showPotaFailureModal(bool retainedCache);
+  void drawNoticeModal();
   void cycleTheme();
   void applyBrightness();
   void setBrightness(uint8_t percent, bool persist = true);
@@ -339,6 +390,9 @@ private:
   void wifiTick();
   void startAccessPoint();
   void stopAccessPoint();
+  void startMdns();
+  void stopMdns();
+  static String sanitizeHostName(const String& input);
   void scanWiFiNetworks();
   void selectWiFiNetwork(int index);
   void connectSelectedWiFi();
@@ -353,8 +407,6 @@ private:
   void fetchSotaSpots();
   void loadSotaSpot(int index);
   void stepSotaSpot(int direction);
-  String wifiStatusText() const;
-  String wifiDetailText() const;
   void applyThemeIndex();
 
   void go(Screen screen);

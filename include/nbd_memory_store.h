@@ -31,6 +31,16 @@ public:
   bool restoreDefaults();
   int findByFrequency(uint32_t frequencyHz) const;
 
+  // Portable JSON backup/restore used by the web interface. Replace swaps the
+  // complete database only after the uploaded document validates. Append adds
+  // only previously unseen frequencies and assigns fresh local IDs.
+  bool exportJson(String& out) const;
+  bool importJson(const String& json,
+                  bool appendMode,
+                  size_t& importedCount,
+                  size_t& skippedCount,
+                  String& error);
+
   bool storageReady() const { return storageReady_; }
   bool databaseError() const { return databaseError_; }
   const char* databasePath() const { return DATABASE_PATH; }

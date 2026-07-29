@@ -34,6 +34,8 @@ bool modeFromLabel(const char* text, G106Mode& mode) {
   else if (!strcmp(text, "USB"))   mode = G106Mode::USB;
   else if (!strcmp(text, "LSB-D")) mode = G106Mode::LSB_D;
   else if (!strcmp(text, "USB-D")) mode = G106Mode::USB_D;
+  else if (!strcmp(text, "CWR")) mode = G106Mode::CWR;
+  else if (!strcmp(text, "NFM")) mode = G106Mode::NFM;
   else if (!strcmp(text, "AM"))    mode = G106Mode::AM;
   else if (!strcmp(text, "CW"))    mode = G106Mode::CW;
   else return false;
@@ -309,6 +311,141 @@ bool MemoryStore::loadFromPath(const char* path) {
   nextId_ = doc["nextId"] | (highestId + 1);
   if (nextId_ <= highestId) nextId_ = highestId + 1;
   if (nextId_ == 0) nextId_ = 1;
+  return true;
+}
+
+bool MemoryStore::exportJson(String& out) const {
+  JsonDocument doc;
+  doc["schema"] = SCHEMA_VERSION;
+  doc["nextId"] = nextId_;
+  JsonArray records = doc["memories"].to<JsonArray>();
+  for (const Memory& m : memories_) {
+    JsonObject obj = records.add<JsonObject>();
+    obj["id"] = m.id;
+    obj["frequencyHz"] = m.frequencyHz;
+    obj["mode"] = modeLabel(m.mode);
+    obj["name"] = m.name;
+    obj["tags"] = m.tags;
+    obj["notes"] = m.notes;
+    obj["favorite"] = m.favorite;
+  }
+  out = "";
+  return serializeJsonPretty(doc, out) > 0;
+}
+
+bool MemoryStore::importJson(const String& json,
+                             bool appendMode,
+                             size_t& importedCount,
+                             size_t& skippedCount,
+                             String& error) {
+  importedCount = 0;
+  skippedCount = 0;
+  error = "";
+
+  JsonDocument doc;
+  const DeserializationError parseError = deserializeJson(doc, json);
+  if (parseError) {
+    error = String("Invalid JSON: ") + parseError.c_str();
+    return false;
+  }
+
+  const uint16_t schema = doc["schema"] | 0;
+  if (schema != SCHEMA_VERSION) {
+    error = String("Unsupported schema ") + schema + "; expected " + SCHEMA_VERSION;
+    return false;
+  }
+
+  JsonArrayConst records = doc["memories"].as<JsonArrayConst>();
+  if (records.isNull()) {
+    error = "Missing memories array";
+    return false;
+  }
+  if (records.size() > 512) {
+    error = "Import contains more than 512 memories";
+    return false;
+  }
+
+  std::vector<Memory> uploaded;
+  uploaded.reserve(records.size());
+  uint32_t highestId = 0;
+
+  for (JsonObjectConst obj : records) {
+    Memory m{};
+    m.id = obj["id"] | 0U;
+    m.frequencyHz = obj["frequencyHz"] | 0U;
+    G106Mode parsedMode;
+    if (m.frequencyHz == 0 || !modeFromLabel(obj["mode"] | "", parsedMode)) {
+      error = "Import contains an invalid frequency or mode";
+      return false;
+    }
+    if (!appendMode && m.id == 0) {
+      error = "Replacement import contains a zero memory ID";
+      return false;
+    }
+    m.mode = parsedMode;
+    strlcpy(m.name, obj["name"] | "", sizeof(m.name));
+    strlcpy(m.tags, obj["tags"] | "", sizeof(m.tags));
+    strlcpy(m.notes, obj["notes"] | "", sizeof(m.notes));
+    m.favorite = obj["favorite"] | false;
+
+    bool duplicateInUpload = false;
+    for (const Memory& existing : uploaded) {
+      if (existing.frequencyHz == m.frequencyHz) {
+        duplicateInUpload = true;
+        break;
+      }
+    }
+    if (duplicateInUpload) {
+      if (appendMode) {
+        ++skippedCount;
+        continue;
+      }
+      error = String("Replacement import contains duplicate frequency ") + m.frequencyHz;
+      return false;
+    }
+
+    uploaded.push_back(m);
+    if (m.id > highestId) highestId = m.id;
+  }
+
+  const auto oldMemories = memories_;
+  const uint32_t oldNextId = nextId_;
+
+  if (appendMode) {
+    for (Memory m : uploaded) {
+      if (findByFrequency(m.frequencyHz) >= 0) {
+        ++skippedCount;
+        continue;
+      }
+      m.id = nextId_++;
+      memories_.push_back(m);
+      ++importedCount;
+    }
+  } else {
+    memories_ = std::move(uploaded);
+    nextId_ = doc["nextId"] | (highestId + 1);
+    if (nextId_ <= highestId) nextId_ = highestId + 1;
+    if (nextId_ == 0) nextId_ = 1;
+    importedCount = memories_.size();
+  }
+
+  if (!storageReady_) {
+    error = "SD storage is unavailable; database was not changed";
+    memories_ = oldMemories;
+    nextId_ = oldNextId;
+    importedCount = 0;
+    return false;
+  }
+
+  if (!save()) {
+    memories_ = oldMemories;
+    nextId_ = oldNextId;
+    importedCount = 0;
+    error = "SD write failed; original database restored";
+    return false;
+  }
+
+  databaseError_ = false;
   return true;
 }
 

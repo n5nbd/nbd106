@@ -38,6 +38,10 @@ public:
     return RxFrontEnd::NONE;
   }
   bool connected() const { return connected_; }
+  RadioModel radioModel() const { return profileModel_; }
+  RadioModel radioProfile() const { return profileModel_; }
+  void setRadioProfile(RadioModel model);
+  uint8_t radioAddress() const { return radioAddress_; }
 
   uint32_t stateRevision() const { return stateRevision_; }
   uint32_t frequencyRevision() const { return frequencyRevision_; }
@@ -59,13 +63,19 @@ private:
 
   bool haveFrequency_;
   bool haveMode_;
+  bool haveDataMode_;
   bool haveAfGain_;
   bool haveAttenuator_;
   bool havePreamp_;
   bool connected_;
+  RadioModel radioModel_;
+  RadioModel profileModel_;
+  uint8_t radioAddress_;
+  uint8_t nextProbeAddress_;
 
   uint32_t frequencyHz_;
   G106Mode mode_;
+  bool dataModeOn_;
   uint8_t afGain_;
   bool attenuatorOn_;
   bool preampOn_;
@@ -78,6 +88,7 @@ private:
   uint32_t lastValidRxAt_;
   uint32_t nextFrequencyPollAt_;
   uint32_t nextModePollAt_;
+  bool pendingDataModePoll_;
   uint32_t nextAfGainPollAt_;
   uint32_t nextFrontEndPollAt_;
   bool pollPreampNext_;
@@ -114,9 +125,12 @@ private:
   void receiveByte(uint8_t b);
   void handleFrame(const uint8_t* bytes, size_t length, bool injected, Stream* console);
   void scheduleInitialPolls(uint32_t now);
+  void requestDataMode();
   void requestAttenuator();
   void requestPreamp();
   void noteFrontEndStateChange(bool oldKnown, RxFrontEnd oldState);
+  uint8_t commandAddress();
+  void applyCombinedMode(G106Mode baseMode, bool dataModeKnown, bool dataModeOn, Stream* log);
 
   void processConsoleLine(String line, Stream& console);
   void printState(Stream& console) const;

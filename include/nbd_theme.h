@@ -49,7 +49,7 @@ struct Theme {
     { 2, 6, 6, 42 } }
 
 static const Theme NBD_AMBER =
-  NBD_FLAT_THEME("NBD Amber", 0x0000, 0xFD80);
+  NBD_FLAT_THEME("MemPuck Amber", 0x0000, 0xFD80);
 
 static const Theme NBD_HIGH_CONTRAST =
   NBD_FLAT_THEME("Dark", 0x0000, 0xFFFF);

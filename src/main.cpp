@@ -123,11 +123,11 @@ void setup() {
     nbd::board::G106_TX
   );
   g106.begin();
+  g106.setLinkEnabled(true);
   Serial.println("[G106] CAT baseline: address 0x70, 19200 8N1");
 
   Serial.println();
-  Serial.println("G106 CAT link is SAFE/OFF by default.");
-  Serial.println("Enable it from Settings -> G106 Connection or type: g106 link on");
+  Serial.println("G106 CAT link starts automatically; offline operation remains available.");
   Serial.println("Type: g106 help");
   Serial.println();
 

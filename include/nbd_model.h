@@ -3,13 +3,25 @@
 
 namespace nbd {
 
+enum class RadioModel : uint8_t { UNKNOWN, G106, G90 };
+
+inline const char* radioModelLabel(RadioModel model) {
+  switch (model) {
+    case RadioModel::G106: return "G106";
+    case RadioModel::G90: return "G90";
+    default: return "UNKNOWN";
+  }
+}
+
 enum class G106Mode : uint8_t {
   LSB,
   USB,
   LSB_D,
   USB_D,
   AM,
-  CW
+  CW,
+  CWR,
+  NFM
 };
 enum class RxFrontEnd : uint8_t {
   ATT,
@@ -34,8 +46,16 @@ inline const char* modeLabel(G106Mode mode) {
     case G106Mode::USB_D: return "USB-D";
     case G106Mode::AM:    return "AM";
     case G106Mode::CW:    return "CW";
+    case G106Mode::CWR:   return "CWR";
+    case G106Mode::NFM:   return "NFM";
   }
   return "?";
+}
+
+inline const char* modeCompactLabel(G106Mode mode) {
+  if (mode == G106Mode::LSB_D) return "L-D";
+  if (mode == G106Mode::USB_D) return "U-D";
+  return modeLabel(mode);
 }
 
 struct Memory {
