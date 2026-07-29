@@ -19,8 +19,8 @@ G106-specific touchscreen controller firmware for the standard ESP32-2432S028R "
 
 - Native 240x320 portrait UI
 - LCD forced to HSPI; touch controller uses software SPI on its dedicated CYD pins; built-in microSD owns VSPI
-- Theme/style tokens from the first commit
-- Default NBD Amber theme: rich amber on black; red reserved for errors
+- Flat two-color theme system shared by CYD and web
+- Default NBD Amber theme: amber on black; selected controls invert the two colors
 - G106-specific mode set: LSB, LSB-D, USB, USB-D, AM, CW
 - Radio-confirmed frequency/mode state when CAT replies are available
 - Frequency keypad

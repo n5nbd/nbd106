@@ -106,7 +106,7 @@ public:
   String accessPointIp() const { return wifiApRunning_ ? WiFi.softAPIP().toString() : String(); }
   void webSetAccessPoint(bool enabled);
   void webForgetWiFi();
-  void webSetAudio(int volume, int rfGain, int squelch, bool muted);
+  void webSetAudio(int volume, bool muted, RxFrontEnd frontEnd);
 
   uint8_t scanDwellSeconds() const { return scanDwellSeconds_; }
   void webSetScanDwellSeconds(uint8_t seconds);
@@ -149,6 +149,8 @@ private:
   uint32_t g106RevisionSeen_ = 0;
   uint32_t g106FrequencyRevisionSeen_ = 0;
   uint32_t g106ModeRevisionSeen_ = 0;
+  uint32_t g106AfGainRevisionSeen_ = 0;
+  uint32_t g106FrontEndRevisionSeen_ = 0;
   Screen screen_ = Screen::Operate;
   Screen detailReturn_ = Screen::Operate;
 
@@ -259,6 +261,12 @@ private:
   int spinnerFlashDirection_ = 0;
   uint32_t spinnerFlashUntil_ = 0;
 
+  // Operate-screen cache. CAT polling must never repaint the whole window.
+  bool operateCacheValid_ = false;
+  uint32_t operateFrequencyDrawn_ = 0;
+  G106Mode operateModeDrawn_ = G106Mode::USB;
+  int operateSpinnerFlashDrawn_ = -1;
+
   void pollTouch();
   void handleTap(int16_t x, int16_t y, uint32_t heldMs);
   void handlePendingSingleTap();
@@ -272,6 +280,12 @@ private:
 
   void draw();
   void drawOperate();
+  void drawOperateFrequency(bool force = false);
+  void drawOperateMode(bool force = false);
+  void drawOperateSourceStatus();
+  void drawOperateIdentityAndNav();
+  void refreshOperateDynamic(bool frequency, bool mode, bool context);
+  void invalidateOperateCache();
   void drawFrequency();
   void drawMemories();
   void drawMemoryDetail();

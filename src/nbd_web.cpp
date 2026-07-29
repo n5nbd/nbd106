@@ -1,4 +1,5 @@
 #include "nbd_web.h"
+#include "nbd_version.h"
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -17,28 +18,29 @@ const char WEB_PAGE[] PROGMEM = R"HTML(<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>NBD106</title>
 <style>
-:root{--bg:#000;--panel:#111;--ink:#fff;--dim:#bbb;--line:#fff;--soft:#444;--danger:#e53935;--accent:#fff;--accent-dim:#bbb;--inverse:#000}
-*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;transition:background .12s,color .12s}
-.wrap{max-width:1080px;margin:auto;padding:8px}.box{background:var(--panel);border:2px solid var(--line);border-radius:5px;padding:10px;margin-bottom:8px}
-.head{display:flex;align-items:center;gap:8px}.brand{font-weight:850;letter-spacing:.06em;font-size:1.15rem}.header-source{font-weight:850;letter-spacing:.06em;font-size:1.15rem;text-align:right;white-space:nowrap}.sub{color:var(--dim);font-size:.78rem}.spacer{flex:1}
+:root{--bg:#000;--primary:#fff}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--primary);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;transition:background .12s,color .12s}
+.wrap{max-width:1080px;margin:auto;padding:8px}.box{background:var(--bg);border:2px solid var(--primary);border-radius:5px;padding:10px;margin-bottom:8px}
+.head{display:flex;align-items:center;gap:8px}.brand{font-weight:850;letter-spacing:.06em;font-size:1.15rem}.header-source{font-weight:850;letter-spacing:.06em;font-size:1.15rem;text-align:right;white-space:nowrap}.sub{color:var(--primary);font-size:.78rem}.spacer{flex:1}
 .nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.nav button{flex:1;min-width:72px}
-button,input,select,textarea{font:inherit;border:2px solid var(--line);background:var(--panel);color:var(--ink);border-radius:4px;padding:9px}
-button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.primary{background:var(--accent);color:var(--inverse)}.danger{border-color:var(--danger)!important;color:var(--danger)!important}
-.screen{display:none}.screen.active{display:block}.status-shell{padding:7px}.status{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.status .box{margin:0;border-width:1px;padding:7px}.big{font-size:1.18rem;font-weight:850;margin-top:3px;white-space:nowrap}
-.section-title{font-weight:850;letter-spacing:.05em;margin-bottom:7px}.toolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.msg{font-size:.78rem;color:var(--dim);margin-left:auto}
-.list{margin-top:8px;max-height:68vh;overflow:auto}.memrow{display:grid;grid-template-columns:1.05fr .8fr .55fr;gap:8px;align-items:center;border:2px solid var(--line);background:var(--panel);border-radius:5px;padding:9px;margin-bottom:7px;cursor:pointer}
-.memname{font-weight:800}.memfreq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:800}.memmode{text-align:right;font-weight:750}.memtags{grid-column:1/-1;color:var(--dim);font-size:.76rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tags-head{display:flex;align-items:center;gap:6px;margin-bottom:7px}.tags-head .section-title{margin:0}.tagcloud{display:flex;flex-wrap:wrap;gap:6px}.tagcloud button{min-height:36px;padding:6px 9px}.tagcloud button.selected{background:#111;color:#fff}
-.editor{display:none}.editor.active{display:block}.editor-grid{display:grid;grid-template-columns:1fr 1fr .65fr;gap:7px}.field{margin-bottom:7px}.field label{display:block;font-size:.7rem;color:var(--dim);font-weight:800;margin:0 0 2px 2px}.field input,.field select,.field textarea{width:100%}.field textarea{min-height:82px;resize:vertical}.actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.actions button{min-width:92px}
-.settings-row,.source-row{display:flex;align-items:center;gap:8px;border-top:1px solid var(--soft);padding:11px 2px}.settings-row:first-of-type,.source-row:first-of-type{border-top:0}.settings-row b,.source-row b{flex:1}.value{color:var(--dim);text-align:right}
-.note{color:var(--dim);font-size:.82rem;line-height:1.35}.empty{text-align:center;color:var(--dim);padding:26px}
+button,input,select,textarea{font:inherit;border:2px solid var(--primary);background:var(--bg);color:var(--primary);border-radius:4px;padding:9px}
+button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.primary,.tagcloud button.selected{background:var(--primary);color:var(--bg);border-color:var(--primary)}.danger{border-color:var(--primary)!important;color:var(--primary)!important}
+.screen{display:none}.screen.active{display:block}.big{font-size:1.18rem;font-weight:850;margin-top:3px;white-space:nowrap}
+.section-title{font-weight:850;letter-spacing:.05em;margin-bottom:7px}.toolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.msg{font-size:.78rem;color:var(--primary);margin-left:auto}
+.list{margin-top:8px;max-height:68vh;overflow:auto}.memrow{display:grid;grid-template-columns:1.05fr .8fr .55fr;gap:8px;align-items:center;border:2px solid var(--primary);background:var(--bg);border-radius:5px;padding:9px;margin-bottom:7px;cursor:pointer}
+.memname{font-weight:800}.memfreq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:800}.memmode{text-align:right;font-weight:750}.memtags{grid-column:1/-1;color:var(--primary);font-size:.76rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tags-head{display:flex;align-items:center;gap:6px;margin-bottom:7px}.tags-head .section-title{margin:0}.tagcloud{display:flex;flex-wrap:wrap;gap:6px}.tagcloud button{min-height:36px;padding:6px 9px}
+.editor{display:none}.editor.active{display:block}.editor-grid{display:grid;grid-template-columns:1fr 1fr .65fr;gap:7px}.field{margin-bottom:7px}.field label{display:block;font-size:.7rem;color:var(--primary);font-weight:800;margin:0 0 2px 2px}.field input,.field select,.field textarea{width:100%}.field textarea{min-height:82px;resize:vertical}.actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.actions button{min-width:92px}
+.settings-row,.source-row{display:flex;align-items:center;gap:8px;border-top:1px solid var(--primary);padding:11px 2px}.settings-row:first-of-type,.source-row:first-of-type{border-top:0}.settings-row b,.source-row b{flex:1}.value{color:var(--primary);text-align:right}
+.note{color:var(--primary);font-size:.82rem;line-height:1.35}.empty{text-align:center;color:var(--primary);padding:26px}
 .freq-control{display:grid;grid-template-columns:1fr auto;gap:7px;align-items:end}.freq-control input{width:100%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.35rem;font-weight:850}.freq-control input,.freq-control>button{height:50px;min-height:50px}.freq-control>button{align-self:end}
+.freq-wheels{display:flex;align-items:center;justify-content:center;gap:4px;margin-top:8px;overflow-x:auto;padding:3px 0 5px}.freq-wheel{display:grid;grid-template-rows:30px 44px 30px;min-width:48px;border:2px solid var(--primary);border-radius:5px;background:var(--bg);user-select:none}.freq-wheel button{border:0;border-radius:0;min-height:30px;height:30px;padding:0;font-size:1rem}.freq-wheel .wheel-digit{display:flex;align-items:center;justify-content:center;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.65rem;font-weight:900;border-top:1px solid var(--primary);border-bottom:1px solid var(--primary)}.wheel-sep{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.7rem;font-weight:900;align-self:center}.freq-wheel.pending{box-shadow:0 0 0 2px var(--primary) inset}
 .modebar{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}.modebar button{padding:7px 3px;min-width:0}.operate-buttons{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
 .g106-panel{display:none}.g106-panel.active{display:block}
-.wait-overlay{display:none;position:fixed;inset:0;background:rgba(255,255,255,.72);z-index:9999;align-items:center;justify-content:center;padding:18px}
-.wait-overlay.active{display:flex}.wait-box{min-width:230px;max-width:90vw;background:var(--panel);border:3px solid var(--line);border-radius:6px;padding:18px;text-align:center;box-shadow:6px 6px 0 var(--line)}
-.wait-title{font-weight:900;letter-spacing:.07em;font-size:1.05rem}.wait-detail{margin-top:8px;color:var(--dim);font-size:.86rem}
-@media(max-width:700px){.wrap{padding:6px}.status{grid-template-columns:1fr 1fr}.memrow{grid-template-columns:1fr .65fr}.memmode{grid-column:2}.memtags{grid-column:1/-1}.editor-grid{grid-template-columns:1fr}.list{max-height:none}.actions button{flex:1}.nav button{min-width:0}.big{font-size:1.05rem}.modebar{grid-template-columns:repeat(3,1fr)}}
+.wait-overlay{display:none;position:fixed;inset:0;background:var(--bg);z-index:9999;align-items:center;justify-content:center;padding:18px}
+.wait-overlay.active{display:flex}.wait-box{min-width:230px;max-width:90vw;background:var(--bg);border:3px solid var(--primary);border-radius:6px;padding:18px;text-align:center;box-shadow:6px 6px 0 var(--primary)}
+.wait-title{font-weight:900;letter-spacing:.07em;font-size:1.05rem}.wait-detail{margin-top:8px;color:var(--primary);font-size:.86rem}
+@media(max-width:700px){.wrap{padding:6px}.memrow{grid-template-columns:1fr .65fr}.memmode{grid-column:2}.memtags{grid-column:1/-1}.editor-grid{grid-template-columns:1fr}.list{max-height:none}.actions button{flex:1}.nav button{min-width:0}.big{font-size:1.05rem}.modebar{grid-template-columns:repeat(3,1fr)}.freq-wheel{min-width:42px}}
 </style>
 </head>
 <body><div class="wrap">
@@ -53,10 +55,10 @@ button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.prima
 </div>
 
 <div id="operate" class="screen">
-  <div class="box status-shell"><div class="status" id="status"></div></div>
   <div class="box">
     <div class="head"><div class="section-title" style="margin:0">OPERATE</div><div class="spacer"></div><div class="big" id="workingPos">0/0</div></div>
-    <div class="freq-control" style="margin-top:8px"><div class="field" style="margin:0"><label>FREQUENCY</label><input id="radioFreq" inputmode="decimal" autocomplete="off"></div><button class="primary" onclick="setFrequency()">SET</button></div>
+    <div class="freq-wheels" id="freqWheels" aria-label="Frequency tuning wheels"></div>
+    <div class="freq-control" style="margin-top:8px"><div class="field" style="margin:0"><label>DIRECT FREQUENCY</label><input id="radioFreq" inputmode="decimal" autocomplete="off"></div><button class="primary" onclick="setFrequency()">SET</button></div>
     <div class="modebar" id="modebar" style="margin-top:8px"></div>
     <div class="box" style="margin:8px 0 0 0;padding:9px">
       <div class="memname" id="operateLine1">VFO A</div>
@@ -126,18 +128,17 @@ button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.prima
     <div class="settings-row"><b>Brightness</b><select id="brightnessSelect" onchange="setBrightnessWeb(Number(this.value))"><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option><option>90</option><option>100</option></select></div>
     <div class="settings-row"><b>Wi-Fi</b><span class="value" id="wifiSetting">...</span></div>
     <div class="settings-row"><b>Scan Dwell Time</b><select id="scanDwellSelect" onchange="setScanDwellWeb(Number(this.value))"><option value="1">1 sec</option><option value="2">2 sec</option><option value="5">5 sec</option><option value="10">10 sec</option></select></div>
-    <div class="settings-row"><b>Audio</b><button type="button" id="audioOpenBtn" onclick="showAudioSettings()">VOL 50</button></div>
+    <div class="settings-row"><b>AF / RX Front End</b><button type="button" id="audioOpenBtn" onclick="showAudioSettings()">AF 50 / NONE</button></div>
     <div class="settings-row" onclick="showG106Settings()" style="cursor:pointer"><b>G106 Connection</b><span class="value" id="g106Setting">P3 / 19200 &gt;</span></div>
     <div class="settings-row"><b>Touch Calibration</b><span class="value">CYD ONLY</span></div>
     <div class="settings-row" onclick="showScreen('about')" style="cursor:pointer"><b>About</b><span class="value">&gt;</span></div>
   </div>
 
   <div id="audioPanel" class="g106-panel box">
-    <div class="head"><button onclick="hideAudioSettings()">BACK</button><div class="section-title" style="margin:0">AUDIO</div><div class="spacer"></div></div>
-    <div class="settings-row"><b>Volume</b><input id="audioVolume" type="range" min="0" max="100" step="5" onchange="saveAudioWeb()"><span class="value" id="audioVolumeValue"></span></div>
+    <div class="head"><button onclick="hideAudioSettings()">BACK</button><div class="section-title" style="margin:0">AUDIO / RX FRONT END</div><div class="spacer"></div></div>
+    <div class="settings-row"><b>AF Gain</b><input id="audioVolume" type="range" min="0" max="100" step="1" oninput="previewAudioWeb()" onchange="saveAudioWeb()"><span class="value" id="audioVolumeValue"></span></div>
     <div class="settings-row"><b>Mute</b><button id="audioMuteBtn" onclick="toggleMuteWeb()">MUTE</button></div>
-    <div class="settings-row"><b>RF Gain</b><input id="audioRfGain" type="range" min="0" max="100" step="5" onchange="saveAudioWeb()"><span class="value" id="audioRfGainValue"></span></div>
-    <div class="settings-row"><b>Squelch</b><input id="audioSquelch" type="range" min="0" max="100" step="5" onchange="saveAudioWeb()"><span class="value" id="audioSquelchValue"></span></div>
+    <div class="settings-row"><b>RX Front End</b><div class="modebar" id="frontEndBar" style="width:min(430px,100%);grid-template-columns:repeat(3,1fr)"></div></div>
   </div>
 
   <div id="g106Panel" class="g106-panel box">
@@ -154,7 +155,7 @@ button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.prima
     <div style="margin-top:14px;font-weight:850;font-size:1.25rem">NBD106</div>
     <div class="note" style="margin-top:6px">G106 Radio Controller</div>
     <div class="note" style="margin-top:18px">Mark Zimmerman, N5NBD</div>
-    <div class="note">Firmware 0.1.0</div>
+    <div class="note">Firmware )HTML" NBD106_VERSION R"HTML(</div>
   </div>
 </div>
 </div>
@@ -162,25 +163,52 @@ button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.prima
   <div class="wait-box"><div class="wait-title">PLEASE WAIT</div><div class="wait-detail" id="waitDetail">Loading...</div></div>
 </div>
 <script>
-let memories=[], workingItems=[], sourceState={}, status={}, selectedTags=[], filterLogic='AND', editing=null, freqEditing=false, workingSignature='',sourceScreenSignature='',currentScreen='operate';
+let memories=[], workingItems=[], sourceState={}, status={}, selectedTags=[], filterLogic='AND', editing=null, freqEditing=false, workingSignature='',sourceScreenSignature='',currentScreen='operate',wheelPendingHz=null,wheelSendTimer=null,memoryClickTimer=null;
 const modes=['LSB','USB','LSB-D','USB-D','AM','CW'];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtHz=h=>{h=Number(h)||0;let s=String(h).padStart(8,'0');return s.slice(0,-6)+'.'+s.slice(-6,-3)+'.'+s.slice(-3)};
 const sourceLabel=s=>s==='SD MEMORIES'?'SD CARD':(s||'SD CARD');
+const wheelSteps=[10000000,1000000,100000,10000,1000,100,10,1];
+function frequencyDigits(hz){return String(Math.max(0,Math.min(99999999,Number(hz)||0))).padStart(8,'0')}
+function renderFrequencyWheels(){
+  const host=document.getElementById('freqWheels');if(!host)return;
+  const digits=frequencyDigits(wheelPendingHz??status.frequencyHz??0);
+  let html='';
+  wheelSteps.forEach((step,i)=>{
+    html+=`<div class="freq-wheel ${wheelPendingHz!==null?'pending':''}" onwheel="frequencyWheelScroll(event,${step})"><button aria-label="Increase ${step} Hz" onclick="tuneFrequencyWheel(${step},1)">&#9650;</button><div class="wheel-digit">${digits[i]}</div><button aria-label="Decrease ${step} Hz" onclick="tuneFrequencyWheel(${step},-1)">&#9660;</button></div>`;
+    if(i===1||i===4)html+='<div class="wheel-sep">.</div>';
+  });
+  host.innerHTML=html;
+}
+function frequencyWheelScroll(e,step){e.preventDefault();tuneFrequencyWheel(step,e.deltaY<0?1:-1)}
+function tuneFrequencyWheel(step,direction){
+  const base=Number(wheelPendingHz??status.frequencyHz??0);
+  const hz=Math.max(0,Math.min(99999999,base+Number(step)*Number(direction)));
+  wheelPendingHz=hz;status.frequencyHz=hz;
+  if(!freqEditing)document.getElementById('radioFreq').value=fmtHz(hz);
+  renderFrequencyWheels();
+  clearTimeout(wheelSendTimer);
+  wheelSendTimer=setTimeout(()=>sendWheelFrequency(hz),70);
+}
+async function sendWheelFrequency(hz){
+  try{
+    await postJson('/api/radio/frequency',{frequencyHz:hz});
+    document.getElementById('radioMsg').textContent='Frequency '+fmtHz(hz);
+  }catch(e){document.getElementById('radioMsg').textContent=e.message}
+  finally{if(wheelPendingHz===hz)wheelPendingHz=null;renderFrequencyWheels()}
+}
 const webThemes=[
-  {name:'NBD Amber',bg:'#000000',panel:'#1a1200',ink:'#ffb000',dim:'#c77f00',line:'#ffb000',soft:'#604000',danger:'#e53935',accent:'#ffb000',inverse:'#000000'},
-  {name:'Dark',bg:'#000000',panel:'#202020',ink:'#ffffff',dim:'#bdbdbd',line:'#ffffff',soft:'#555555',danger:'#ffffff',accent:'#ffffff',inverse:'#000000'},
-  {name:'Light',bg:'#ffffff',panel:'#dedede',ink:'#000000',dim:'#444444',line:'#000000',soft:'#aaaaaa',danger:'#000000',accent:'#000000',inverse:'#ffffff'},
-  {name:'Red',bg:'#000000',panel:'#180000',ink:'#ff3030',dim:'#aa2020',line:'#ff3030',soft:'#601010',danger:'#ffffff',accent:'#ff3030',inverse:'#000000'},
-  {name:'Blue',bg:'#000000',panel:'#000018',ink:'#4090ff',dim:'#2860aa',line:'#4090ff',soft:'#102850',danger:'#ff3030',accent:'#4090ff',inverse:'#000000'},
-  {name:'Green',bg:'#000000',panel:'#001800',ink:'#30ff60',dim:'#20aa40',line:'#30ff60',soft:'#105020',danger:'#ff3030',accent:'#30ff60',inverse:'#000000'}
+  {name:'NBD Amber',bg:'#000000',primary:'#ffb000'},
+  {name:'Dark',bg:'#000000',primary:'#ffffff'},
+  {name:'Light',bg:'#ffffff',primary:'#000000'},
+  {name:'Red',bg:'#000000',primary:'#ff3030'},
+  {name:'Blue',bg:'#000000',primary:'#4090ff'},
+  {name:'Green',bg:'#000000',primary:'#30ff60'}
 ];
 function applyWebTheme(index){
   index=Number(index);if(!Number.isInteger(index)||index<0||index>=webThemes.length)index=1;
   const t=webThemes[index],r=document.documentElement.style;
-  r.setProperty('--bg',t.bg);r.setProperty('--panel',t.panel);r.setProperty('--ink',t.ink);r.setProperty('--dim',t.dim);
-  r.setProperty('--line',t.line);r.setProperty('--soft',t.soft);r.setProperty('--danger',t.danger);
-  r.setProperty('--accent',t.accent);r.setProperty('--inverse',t.inverse);
+  r.setProperty('--bg',t.bg);r.setProperty('--primary',t.primary);
   const sel=document.getElementById('themeSelect');if(sel)sel.value=String(index);
 }
 async function setTheme(index){
@@ -192,10 +220,10 @@ async function setTheme(index){
 function showWaiting(msg='Loading...'){document.getElementById('waitDetail').textContent=msg;document.getElementById('waitOverlay').classList.add('active')}
 function hideWaiting(){document.getElementById('waitOverlay').classList.remove('active')}
 function showScreen(name){currentScreen=name;document.querySelectorAll('.screen').forEach(x=>x.classList.remove('active'));document.getElementById(name).classList.add('active');['operate','mem','sources','settings'].forEach(n=>document.getElementById('nav-'+n)?.classList.toggle('active',n===name));if(name==='mem'){cancelEditor(false);loadWorkingList(true)}if(name==='sources')loadSources(true);if(name!=='settings'){hideG106Settings();hideAudioSettings()}}
-function statusBox(k,v){return `<div class="box"><div class="sub">${esc(k)}</div><div class="big">${esc(v)}</div></div>`}
 function renderModes(){document.getElementById('modebar').innerHTML=modes.map(m=>`<button class="${status.mode===m?'active':''}" onclick='setMode(${JSON.stringify(m)})'>${m}</button>`).join('')}
 function updateRadioControls(){
-  if(!freqEditing)document.getElementById('radioFreq').value=fmtHz(status.frequencyHz||0);
+  if(wheelPendingHz===null&&!freqEditing)document.getElementById('radioFreq').value=fmtHz(status.frequencyHz||0);
+  renderFrequencyWheels();
   document.getElementById('vfoBtn').textContent=status.vfo||'VFO ?';
   document.getElementById('vfoBtn').classList.toggle('active',!!status.vfoContextActive);
   renderModes();
@@ -216,15 +244,15 @@ function updateRadioControls(){
   applyWebTheme(Number(status.themeIndex));
   const bs=document.getElementById('brightnessSelect');if(bs)bs.value=String(status.brightnessPercent||100);
   const ds=document.getElementById('scanDwellSelect');if(ds)ds.value=String(status.scanDwellSeconds||2);
-  const ab=document.getElementById('audioOpenBtn');if(ab)ab.textContent=status.muted?'MUTED':('VOL '+String(status.volume??50));
+  const ab=document.getElementById('audioOpenBtn');if(ab)ab.textContent=(status.muted?'MUTED':('AF '+String(status.volume??50)))+' / '+String(status.rxFrontEnd||'NONE');
   updateAudioPanel();
 }
-async function loadStatus(){try{let r=await fetch('/api/status',{cache:'no-store'});status=await r.json();document.getElementById('status').innerHTML=statusBox('FREQUENCY',fmtHz(status.frequencyHz||0))+statusBox('MODE',status.mode||'?')+statusBox('VFO',status.memoryActive?'LIST':(status.vfo||'?'))+statusBox('RADIO',status.g106Connected?'G106 OK':'OFFLINE');document.getElementById('net').textContent=status.ip||'NO NETWORK';document.getElementById('wifiSetting').textContent=status.wifiConnected?(status.ssid+' / '+status.ip):(status.wifiApRunning?('AP '+status.apIp):'DISCONNECTED');updateRadioControls();applySharedWorkingState()}catch(e){document.getElementById('status').innerHTML=statusBox('STATUS','UNAVAILABLE')}}
+async function loadStatus(){try{let r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error(await r.text());status=await r.json();document.getElementById('net').textContent=status.ip||'NO NETWORK';document.getElementById('wifiSetting').textContent=status.wifiConnected?(status.ssid+' / '+status.ip):(status.wifiApRunning?('AP '+status.apIp):'DISCONNECTED');updateRadioControls();applySharedWorkingState();const msg=document.getElementById('radioMsg');if(msg&&msg.textContent==='STATUS UNAVAILABLE')msg.textContent=''}catch(e){const msg=document.getElementById('radioMsg');if(msg)msg.textContent='STATUS UNAVAILABLE'}}
 function parseFrequency(s){s=String(s||'').trim();if(!s)return 0;if(s.includes('.')){let p=s.split('.').filter(x=>x.length);if(p.length===2&&p[0].length<=2)return Number(p[0])*1000000+Number((p[1]+'000000').slice(0,6));let n=Number(p.join(''));return Number.isFinite(n)?n:0}if(!/^\d+$/.test(s))return 0;if(s.length<=8)return Number(s)*Math.pow(10,8-s.length);return Number(s)}
 async function postJson(url,body={}){let r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let t=await r.text();if(!r.ok)throw Error(t||('HTTP '+r.status));return t}
 async function stepMemory(direction){try{await postJson('/api/radio/step',{direction});await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
 async function scanMemory(direction){try{await postJson('/api/radio/scan',{direction});await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
-async function setFrequency(){try{let hz=parseFrequency(document.getElementById('radioFreq').value);if(!hz)throw Error('Invalid frequency');await postJson('/api/radio/frequency',{frequencyHz:hz});freqEditing=false;document.getElementById('radioMsg').textContent='Frequency set';await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
+async function setFrequency(){try{let hz=parseFrequency(document.getElementById('radioFreq').value);if(!hz)throw Error('Invalid frequency');wheelPendingHz=null;await postJson('/api/radio/frequency',{frequencyHz:hz});freqEditing=false;document.getElementById('radioMsg').textContent='Frequency set';await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
 async function setMode(mode){try{await postJson('/api/radio/mode',{mode});document.getElementById('radioMsg').textContent='Mode '+mode;await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
 async function vfoButton(){try{await postJson('/api/radio/vfo');await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
 async function toggleLink(){try{await postJson('/api/radio/link',{enabled:!status.g106Link});await loadStatus()}catch(e){alert(e.message)}}
@@ -236,12 +264,14 @@ function hideAudioSettings(){document.getElementById('audioPanel').classList.rem
 function updateAudioPanel(){
   const v=document.getElementById('audioVolume');if(!v)return;
   v.value=String(status.volume??50);document.getElementById('audioVolumeValue').textContent=String(status.volume??50);
-  document.getElementById('audioRfGain').value=String(status.rfGain??75);document.getElementById('audioRfGainValue').textContent=String(status.rfGain??75);
-  document.getElementById('audioSquelch').value=String(status.squelch??10);document.getElementById('audioSquelchValue').textContent=String(status.squelch??10);
   const m=document.getElementById('audioMuteBtn');m.textContent=status.muted?'MUTED':'MUTE';m.classList.toggle('active',!!status.muted);
+  const fe=String(status.rxFrontEnd||'NONE');
+  document.getElementById('frontEndBar').innerHTML=['ATT','NONE','PRE'].map(x=>`<button class="${fe===x?'active':''}" onclick='setFrontEndWeb(${JSON.stringify(x)})'>${x}</button>`).join('');
 }
-async function saveAudioWeb(){try{await postJson('/api/config/audio',{volume:Number(document.getElementById('audioVolume').value),rfGain:Number(document.getElementById('audioRfGain').value),squelch:Number(document.getElementById('audioSquelch').value),muted:!!status.muted});await loadStatus()}catch(e){alert(e.message)}}
+function previewAudioWeb(){document.getElementById('audioVolumeValue').textContent=document.getElementById('audioVolume').value}
+async function saveAudioWeb(){try{await postJson('/api/config/audio',{volume:Number(document.getElementById('audioVolume').value),muted:!!status.muted,frontEnd:String(status.rxFrontEnd||'NONE')});await loadStatus()}catch(e){alert(e.message)}}
 async function toggleMuteWeb(){status.muted=!status.muted;await saveAudioWeb()}
+async function setFrontEndWeb(frontEnd){status.rxFrontEnd=frontEnd;updateAudioPanel();await saveAudioWeb()}
 function showG106Settings(){hideAudioSettings();document.getElementById('g106Panel').classList.add('active')}
 function hideG106Settings(){document.getElementById('g106Panel').classList.remove('active')}
 function applySharedWorkingState(){
@@ -320,7 +350,17 @@ function toggleLogic(){setSharedFilter(selectedTags,filterLogic==='AND'?'OR':'AN
 function passes(m){if(!selectedTags.length)return true;let own=normalizeTags(m.tags);return filterLogic==='AND'?selectedTags.every(t=>own.includes(t)):selectedTags.some(t=>own.includes(t))}
 async function loadMemories(showWait=false){if(showWait)showWaiting('Refreshing memories...');try{let r=await fetch('/api/memories',{cache:'no-store'});if(!r.ok)throw Error(await r.text());memories=await r.json();renderTagCloud();await loadWorkingList()}finally{if(showWait)hideWaiting()}}
 async function loadWorkingList(showWait=false){if(showWait)showWaiting('Loading list...');try{let r=await fetch('/api/working',{cache:'no-store'});if(!r.ok)throw Error(await r.text());workingItems=await r.json();renderMemories()}catch(e){document.getElementById('memories').innerHTML='<div class="empty">Working list unavailable</div>'}finally{if(showWait)hideWaiting()}}
-function workingRow(m){let action=(m.kind==='pota'||m.kind==='sota')?`tuneWorking(${m.position})`:`openEditor(${m.id})`;return `<div class="memrow" onclick="${action}"><div class="memname">${esc(m.name||'(unnamed)')}</div><div class="memfreq">${fmtHz(m.frequencyHz)}</div><div class="memmode">${esc(m.mode)}</div><div class="memtags">${esc(m.tags||'')}</div></div>`}
+function workingRow(m){
+  const external=m.kind==='pota'||m.kind==='sota';
+  const click=external?`workingRowClick(${m.position})`:`memoryRowClick(${m.id})`;
+  const dbl=external?`workingRowDouble(event,${m.position})`:`memoryRowDouble(event,${m.id})`;
+  return `<div class="memrow" onclick="${click}" ondblclick="${dbl}"><div class="memname">${esc(m.name||'(unnamed)')}</div><div class="memfreq">${fmtHz(m.frequencyHz)}</div><div class="memmode">${esc(m.mode)}</div><div class="memtags">${esc(m.tags||'')}</div></div>`
+}
+function memoryRowClick(id){clearTimeout(memoryClickTimer);memoryClickTimer=setTimeout(()=>openEditor(id),260)}
+function memoryRowDouble(event,id){event.preventDefault();clearTimeout(memoryClickTimer);tuneMemoryToRadio(id)}
+function workingRowClick(position){clearTimeout(memoryClickTimer);memoryClickTimer=setTimeout(()=>tuneWorking(position),260)}
+function workingRowDouble(event,position){event.preventDefault();clearTimeout(memoryClickTimer);tuneWorking(position)}
+async function tuneMemoryToRadio(id){try{await postJson('/api/memory/tune',{id});showScreen('operate');workingSignature='';await loadStatus()}catch(e){alert(e.message)}}
 function renderMemories(){let view=workingItems;document.getElementById('memories').innerHTML=view.length?view.map(workingRow).join(''):'<div class="empty">No entries in working list</div>';let source=status.workingSource||'SD MEMORIES';document.getElementById('memmsg').textContent=`${source}: ${view.length}`;let external=source==='POTA'||source==='SOTA';document.getElementById('tagcloud').style.display=external?'none':'flex';document.getElementById('logicBtn').style.display=external?'none':'inline-block';document.querySelectorAll('#memBrowser .toolbar button').forEach((b,i)=>{if(i<2)b.style.display=external?'none':'inline-block'})}
 async function tuneWorking(position){try{await postJson('/api/working/tune',{position});showScreen('operate');workingSignature='';await loadStatus()}catch(e){alert(e.message)}}
 function editorModeOptions(mode){return modes.map(x=>`<option ${x===mode?'selected':''}>${x}</option>`).join('')}
@@ -425,8 +465,7 @@ void NbdWeb::handleStatus() {
   doc["themeName"] = ui_.themeName();
   doc["brightnessPercent"] = ui_.brightnessPercent();
   doc["volume"] = s.volume;
-  doc["rfGain"] = s.rfGain;
-  doc["squelch"] = s.squelch;
+  doc["rxFrontEnd"] = rxFrontEndLabel(s.rxFrontEnd);
   doc["muted"] = s.muted;
   doc["wifiApRunning"] = ui_.accessPointRunning();
   doc["apSsid"] = ui_.accessPointSsid();
@@ -996,7 +1035,13 @@ void NbdWeb::handleConfigAudio() {
   if (!server_.hasArg("plain")) { server_.send(400, "text/plain", "Missing JSON body"); return; }
   JsonDocument doc;
   if (deserializeJson(doc, server_.arg("plain"))) { server_.send(400, "text/plain", "Invalid JSON"); return; }
-  ui_.webSetAudio(doc["volume"] | 50, doc["rfGain"] | 75, doc["squelch"] | 10, doc["muted"] | false);
+  String frontEndText = doc["frontEnd"] | "NONE";
+  frontEndText.toUpperCase();
+  RxFrontEnd frontEnd = RxFrontEnd::NONE;
+  if (frontEndText == "ATT") frontEnd = RxFrontEnd::ATT;
+  else if (frontEndText == "PRE") frontEnd = RxFrontEnd::PRE;
+  else if (frontEndText != "NONE") { server_.send(400, "text/plain", "Front end must be ATT, NONE, or PRE"); return; }
+  ui_.webSetAudio(doc["volume"] | 50, doc["muted"] | false, frontEnd);
   server_.send(200, "application/json", "{\"ok\":true}");
 }
 

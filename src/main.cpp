@@ -8,6 +8,7 @@
 #include "nbd_touch_cal.h"
 #include "g106_controller.h"
 #include "nbd_web.h"
+#include "nbd_version.h"
 
 TFT_eSPI tft = TFT_eSPI();
 
@@ -21,7 +22,7 @@ void setup() {
   delay(250);
 
   Serial.println();
-  Serial.println("NBD106 UI bootstrap v0.1.0");
+  Serial.printf("NBD106 UI bootstrap v%s\n", NBD106_VERSION);
   Serial.println("Target: ESP32-2432S028R / CYD");
   Serial.println("Native UI: 240x320 portrait");
   Serial.println("Theme: NBD Amber");
@@ -107,6 +108,14 @@ void setup() {
   // G106 CAT UART. The diagnostic controller is SAFE/OFF by default:
   // frames are encoded/logged, but are not written to the radio until
   // `g106 link on` is entered on the USB serial console.
+  // GPIO35 is input-only and has no internal pull resistor.  The G106
+  // actively establishes the idle-high level, so disable the Arduino core's
+  // default RX pull request before attaching the UART.
+  if (Serial2.enableRxInternalPull(false)) {
+    Serial.println("[G106 UART] GPIO35 internal RX pull disabled");
+  } else {
+    Serial.println("[G106 UART] warning: could not disable RX pull before begin");
+  }
   Serial2.begin(
     nbd::board::G106_BAUD,
     SERIAL_8N1,
@@ -114,6 +123,7 @@ void setup() {
     nbd::board::G106_TX
   );
   g106.begin();
+  Serial.println("[G106] CAT baseline: address 0x70, 19200 8N1");
 
   Serial.println();
   Serial.println("G106 CAT link is SAFE/OFF by default.");

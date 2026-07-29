@@ -31,6 +31,18 @@ bool validBcd(uint8_t b) {
   return ((b >> 4) <= 9) && ((b & 0x0F) <= 9);
 }
 
+Frame getLevel(uint8_t subCommand) {
+  const uint8_t payload[] = {CMD_LEVEL, subCommand};
+  return makeFrame(payload, sizeof(payload));
+}
+
+Frame setLevel(uint8_t subCommand, uint8_t percent) {
+  uint8_t bcd[2] = {0, 0};
+  encodeLevelPercent(percent, bcd);
+  const uint8_t payload[] = {CMD_LEVEL, subCommand, bcd[0], bcd[1]};
+  return makeFrame(payload, sizeof(payload));
+}
+
 } // namespace
 
 void encodeFrequency(uint32_t hz, uint8_t bcd[5]) {
@@ -77,6 +89,34 @@ bool decodeFrequency(const uint8_t bcd[5], uint32_t& hz) {
   return true;
 }
 
+void encodeLevelPercent(uint8_t percent, uint8_t bcd[2]) {
+  if (!bcd) return;
+  if (percent > 100) percent = 100;
+
+  // Round percentage to the documented raw range 0..255.
+  const uint16_t raw = static_cast<uint16_t>((static_cast<uint32_t>(percent) * 255U + 50U) / 100U);
+  const uint8_t hundreds = static_cast<uint8_t>(raw / 100U);
+  const uint8_t tens = static_cast<uint8_t>((raw / 10U) % 10U);
+  const uint8_t ones = static_cast<uint8_t>(raw % 10U);
+
+  bcd[0] = bcdPair(0, hundreds);
+  bcd[1] = bcdPair(tens, ones);
+}
+
+bool decodeLevelPercent(const uint8_t bcd[2], uint8_t& percent) {
+  if (!bcd || !validBcd(bcd[0]) || !validBcd(bcd[1])) return false;
+
+  const uint16_t raw = static_cast<uint16_t>(
+    (bcd[0] & 0x0F) * 100U +
+    ((bcd[1] >> 4) & 0x0F) * 10U +
+    (bcd[1] & 0x0F)
+  );
+  if ((bcd[0] >> 4) != 0 || raw > 255U) return false;
+
+  percent = static_cast<uint8_t>((raw * 100U + 127U) / 255U);
+  return true;
+}
+
 bool modeToWire(G106Mode mode, uint8_t& modeByte, uint8_t& dataByte) {
   switch (mode) {
     case G106Mode::LSB:   modeByte = 0x00; dataByte = 0x00; return true;
@@ -100,7 +140,6 @@ bool wireToMode(uint8_t modeByte, uint8_t dataByte, G106Mode& mode) {
 }
 
 Frame selectVfo(uint8_t index) {
-  // G106 command 0x07: sub-command 0x00 selects VFO-A, 0x01 selects VFO-B.
   const uint8_t payload[] = {CMD_SELECT_VFO, static_cast<uint8_t>(index ? 0x01 : 0x00)};
   return makeFrame(payload, sizeof(payload));
 }
@@ -114,10 +153,7 @@ Frame setFrequency(uint32_t hz) {
   uint8_t bcd[5];
   encodeFrequency(hz, bcd);
 
-  uint8_t payload[7] = {
-    CMD_VFO, SELECTED_VFO,
-    0, 0, 0, 0, 0
-  };
+  uint8_t payload[7] = {CMD_VFO, SELECTED_VFO, 0, 0, 0, 0, 0};
   memcpy(payload + 2, bcd, 5);
   return makeFrame(payload, sizeof(payload));
 }
@@ -132,8 +168,6 @@ Frame setMode(G106Mode mode) {
   uint8_t dataByte = 0;
   if (!modeToWire(mode, modeByte, dataByte)) return Frame();
 
-  // G106 table 2-3: mode, data flag, filter. Filter byte is ignored
-  // by the G106 and documented as 0x01.
   const uint8_t payload[] = {
     CMD_MODE_DATA,
     SELECTED_VFO,
@@ -144,6 +178,29 @@ Frame setMode(G106Mode mode) {
   return makeFrame(payload, sizeof(payload));
 }
 
+Frame getAfGain() { return getLevel(LEVEL_AF_GAIN); }
+Frame setAfGain(uint8_t percent) { return setLevel(LEVEL_AF_GAIN, percent); }
+Frame getAttenuator() {
+  const uint8_t payload[] = {CMD_ATT};
+  return makeFrame(payload, sizeof(payload));
+}
+
+Frame toggleAttenuator() {
+  // Xiegu documents CMD 0x11 with one don't-care byte as ATT toggle.
+  const uint8_t payload[] = {CMD_ATT, 0x00};
+  return makeFrame(payload, sizeof(payload));
+}
+
+Frame getPreamp() {
+  const uint8_t payload[] = {CMD_FUNCTION, FUNCTION_PREAMP};
+  return makeFrame(payload, sizeof(payload));
+}
+
+Frame setPreamp(bool enabled) {
+  const uint8_t payload[] = {CMD_FUNCTION, FUNCTION_PREAMP, static_cast<uint8_t>(enabled ? 0x01 : 0x00)};
+  return makeFrame(payload, sizeof(payload));
+}
+
 bool parseFrame(const uint8_t* bytes, size_t length, Parsed& out) {
   out = Parsed();
 
@@ -151,11 +208,9 @@ bool parseFrame(const uint8_t* bytes, size_t length, Parsed& out) {
   if (bytes[0] != 0xFE || bytes[1] != 0xFE) return false;
   if (bytes[length - 1] != 0xFD) return false;
 
-  const bool addressPair =
-    (bytes[2] == RADIO_ADDR && bytes[3] == CONTROLLER_ADDR) ||
-    (bytes[2] == CONTROLLER_ADDR && bytes[3] == RADIO_ADDR);
-
-  if (!addressPair) return false;
+  // Parse only directional radio replies. Xiegu serial adapters and some
+  // direct interfaces echo the controller's outgoing frame first.
+  if (bytes[2] != CONTROLLER_ADDR || bytes[3] != RADIO_ADDR) return false;
 
   const uint8_t* p = bytes + 4;
   const size_t n = length - 5;
@@ -189,6 +244,30 @@ bool parseFrame(const uint8_t* bytes, size_t length, Parsed& out) {
     out.valid = true;
     out.isMode = true;
     out.mode = mode;
+    return true;
+  }
+
+  if (n >= 4 && p[0] == CMD_LEVEL && p[1] == LEVEL_AF_GAIN) {
+    uint8_t percent = 0;
+    if (!decodeLevelPercent(p + 2, percent)) return false;
+
+    out.valid = true;
+    out.isAfGain = true;
+    out.levelPercent = percent;
+    return true;
+  }
+
+  if (n >= 2 && p[0] == CMD_ATT) {
+    out.valid = true;
+    out.isAttenuator = true;
+    out.switchOn = p[1] != 0x00;
+    return true;
+  }
+
+  if (n >= 3 && p[0] == CMD_FUNCTION && p[1] == FUNCTION_PREAMP) {
+    out.valid = true;
+    out.isPreamp = true;
+    out.switchOn = p[2] != 0x00;
     return true;
   }
 

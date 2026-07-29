@@ -1,4 +1,5 @@
 #include "nbd_ui.h"
+#include "nbd_version.h"
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <SD.h>
@@ -141,17 +142,24 @@ void NbdUi::tick() {
     else drawWiFiPasswordInputLine();
   }
 
-  const uint32_t revision = g106_.stateRevision();
-  bool radioStateChanged = false;
+  bool frequencyChanged = false;
+  bool modeChanged = false;
+  bool afGainChanged = false;
+  bool frontEndChanged = false;
+  bool contextChanged = false;
+  bool connectionChanged = false;
 
   const uint32_t frequencyRevision = g106_.frequencyRevision();
   if (frequencyRevision != g106FrequencyRevisionSeen_) {
     g106FrequencyRevisionSeen_ = frequencyRevision;
     if (g106_.hasFrequency()) {
       const uint32_t incoming = g106_.frequencyHz();
-      const bool operatorEdit = ((state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0) && incoming != state_.frequencyHz);
+      const bool hadListContext =
+        state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
+      const bool operatorEdit = hadListContext && incoming != state_.frequencyHz;
       setDisplayedFrequency(incoming, operatorEdit);
-      radioStateChanged = true;
+      frequencyChanged = true;
+      contextChanged = contextChanged || operatorEdit;
     }
   }
 
@@ -160,24 +168,58 @@ void NbdUi::tick() {
     g106ModeRevisionSeen_ = modeRevision;
     if (g106_.hasMode()) {
       const G106Mode incoming = g106_.mode();
-      const bool operatorEdit = ((state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0) && incoming != state_.mode);
+      const bool hadListContext =
+        state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
+      const bool operatorEdit = hadListContext && incoming != state_.mode;
       setDisplayedMode(incoming, operatorEdit);
-      radioStateChanged = true;
+      modeChanged = true;
+      contextChanged = contextChanged || operatorEdit;
     }
   }
 
+  const uint32_t afGainRevision = g106_.afGainRevision();
+  if (afGainRevision != g106AfGainRevisionSeen_) {
+    g106AfGainRevisionSeen_ = afGainRevision;
+    if (g106_.hasAfGain()) {
+      const int incoming = g106_.afGain();
+      if (incoming == 0) {
+        state_.muted = true;
+      } else {
+        state_.volume = incoming;
+        state_.muted = false;
+      }
+      afGainChanged = true;
+    }
+  }
+
+  const uint32_t frontEndRevision = g106_.frontEndRevision();
+  if (frontEndRevision != g106FrontEndRevisionSeen_) {
+    g106FrontEndRevisionSeen_ = frontEndRevision;
+    if (g106_.hasFrontEnd()) {
+      state_.rxFrontEnd = g106_.frontEnd();
+      frontEndChanged = true;
+    }
+  }
+
+  const uint32_t revision = g106_.stateRevision();
   if (revision != g106RevisionSeen_) {
     g106RevisionSeen_ = revision;
-    state_.g106Connected = g106_.connected();
-    radioStateChanged = true;
+    const bool connected = g106_.connected();
+    connectionChanged = state_.g106Connected != connected;
+    state_.g106Connected = connected;
   }
 
-  if (radioStateChanged) {
-    if (screen_ == Screen::Operate) {
-      drawOperate();
-    } else if (screen_ == Screen::G106Connection) {
-      drawG106Connection();
-    }
+  if (screen_ == Screen::Operate && (frequencyChanged || modeChanged || contextChanged)) {
+    refreshOperateDynamic(frequencyChanged, modeChanged, contextChanged);
+  }
+
+  if (screen_ == Screen::G106Connection &&
+      (frequencyChanged || modeChanged || connectionChanged)) {
+    drawG106Connection();
+  }
+
+  if (screen_ == Screen::Audio && (afGainChanged || frontEndChanged)) {
+    drawAudio();
   }
 
   if (scanActive_ && millis() >= scanNextAt_) {
@@ -190,7 +232,7 @@ void NbdUi::tick() {
   if (spinnerFlashDigit_ >= 0 && millis() >= spinnerFlashUntil_) {
     spinnerFlashDigit_ = -1;
     spinnerFlashDirection_ = 0;
-    if (screen_ == Screen::Operate) drawOperate();
+    if (screen_ == Screen::Operate) drawOperateFrequency(false);
   }
 
   if (calibrating_ && !calArmed_ && !touch_.touched() && millis() >= calArmAt_) {
@@ -540,15 +582,17 @@ void NbdUi::handleTap(int16_t x, int16_t y, uint32_t heldMs) {
       if (y >= 62 && y < 112) {
         if (x < 60) state_.volume = max(0, state_.volume - 5);
         else if (x > 180) state_.volume = min(100, state_.volume + 5);
+        state_.muted = false;
+        g106_.setAfGain(static_cast<uint8_t>(state_.volume));
       } else if (y >= 118 && y < 162) {
         state_.muted = !state_.muted;
-      } else if (y >= 170 && y < 214) {
-        if (x < 60) state_.rfGain = max(0, state_.rfGain - 5);
-        else if (x > 180) state_.rfGain = min(100, state_.rfGain + 5);
-      } else if (y >= 222 && y < 266) {
-        if (x < 60) state_.squelch = max(0, state_.squelch - 5);
-        else if (x > 180) state_.squelch = min(100, state_.squelch + 5);
-      } else if (y >= 276) {
+        g106_.setAfGain(static_cast<uint8_t>(state_.muted ? 0 : state_.volume));
+      } else if (y >= 170 && y < 230) {
+        if (x < 80) state_.rxFrontEnd = RxFrontEnd::ATT;
+        else if (x < 160) state_.rxFrontEnd = RxFrontEnd::NONE;
+        else state_.rxFrontEnd = RxFrontEnd::PRE;
+        g106_.setFrontEnd(state_.rxFrontEnd);
+      } else if (y >= 244) {
         go(Screen::Operate);
         return;
       }
@@ -873,11 +917,12 @@ void NbdUi::webForgetWiFi() {
   if (screen_ == Screen::WiFiSettings || screen_ == Screen::Settings) draw();
 }
 
-void NbdUi::webSetAudio(int volume, int rfGain, int squelch, bool muted) {
+void NbdUi::webSetAudio(int volume, bool muted, RxFrontEnd frontEnd) {
   state_.volume = constrain(volume, 0, 100);
-  state_.rfGain = constrain(rfGain, 0, 100);
-  state_.squelch = constrain(squelch, 0, 100);
   state_.muted = muted;
+  state_.rxFrontEnd = frontEnd;
+  g106_.setAfGain(static_cast<uint8_t>(state_.muted ? 0 : state_.volume));
+  g106_.setFrontEnd(state_.rxFrontEnd);
   if (screen_ == Screen::Audio || screen_ == Screen::Settings) draw();
 }
 
@@ -904,12 +949,12 @@ void NbdUi::setScanDwellSeconds(uint8_t seconds, bool persist) {
 void NbdUi::applyBrightness() {
   static bool pwmReady = false;
   if (!pwmReady) {
-    ledcSetup(BACKLIGHT_PWM_CHANNEL, BACKLIGHT_PWM_HZ, BACKLIGHT_PWM_BITS);
-    ledcAttachPin(board::TFT_BACKLIGHT, BACKLIGHT_PWM_CHANNEL);
+    // Arduino-ESP32 3.x merged ledcSetup() and ledcAttachPin() into ledcAttach().
+    ledcAttach(board::TFT_BACKLIGHT, BACKLIGHT_PWM_HZ, BACKLIGHT_PWM_BITS);
     pwmReady = true;
   }
   const uint32_t duty = (static_cast<uint32_t>(brightnessPercent_) * 255UL) / 100UL;
-  ledcWrite(BACKLIGHT_PWM_CHANNEL, duty);
+  ledcWrite(board::TFT_BACKLIGHT, duty);
   Serial.printf("[display] brightness=%u%% duty=%lu\n",
                 brightnessPercent_, static_cast<unsigned long>(duty));
 }
@@ -1014,7 +1059,7 @@ void NbdUi::vfoButtonPressed() {
                   state_.activeVfo == 0 ? 'A' : 'B',
                   static_cast<unsigned long>(state_.frequencyHz),
                   modeLabel(state_.mode));
-    drawOperate();
+    refreshOperateDynamic(true, true, true);
     return;
   }
 
@@ -1030,11 +1075,12 @@ void NbdUi::toggleVfo() {
                 state_.activeVfo == 0 ? 'A' : 'B',
                 static_cast<unsigned long>(state_.frequencyHz),
                 modeLabel(state_.mode));
-  drawOperate();
+  refreshOperateDynamic(true, true, true);
 }
 
 void NbdUi::loadMemory(int index) {
   if (index < 0 || index >= memoryStore_.count()) return;
+  const bool alreadyOperate = screen_ == Screen::Operate;
   // Explicit persistent-memory recall makes the SD database the working list.
   workingSource_ = WorkingSource::Memories;
   const Memory* memory = memoryStore_.get(static_cast<size_t>(index));
@@ -1054,7 +1100,8 @@ void NbdUi::loadMemory(int index) {
   Serial.printf("[memory] LOAD %d: %s %s %lu Hz\n",
                 index, m.name, modeLabel(m.mode),
                 static_cast<unsigned long>(m.frequencyHz));
-  go(Screen::Operate);
+  if (alreadyOperate) refreshOperateDynamic(true, true, true);
+  else go(Screen::Operate);
 }
 
 void NbdUi::openMemory(int index) {
@@ -1304,7 +1351,7 @@ void NbdUi::startScan(int direction) {
                 workingSourceName().c_str(),
                 static_cast<unsigned long>(scanDwellSeconds_) * 1000UL);
 
-  if (screen_ == Screen::Operate) drawOperate();
+  if (screen_ == Screen::Operate) drawOperateSourceStatus();
 }
 
 void NbdUi::stopScan() {
@@ -1313,7 +1360,7 @@ void NbdUi::stopScan() {
   scanDirection_ = 0;
   scanNextAt_ = 0;
   Serial.println("[scan] STOP");
-  if (screen_ == Screen::Operate) drawOperate();
+  if (screen_ == Screen::Operate) drawOperateSourceStatus();
 }
 
 void NbdUi::stepWorkingMemory(int direction) {
@@ -1540,7 +1587,7 @@ void NbdUi::drawModeStrip() {
     bool active = (state_.mode == modes[i]);
 
     uint16_t border = active ? theme_.colors.primary : theme_.colors.primaryDim;
-    uint16_t bg = active ? theme_.colors.primary : theme_.colors.background;
+    uint16_t bg = active ? theme_.colors.selection : theme_.colors.background;
     uint16_t fg = active ? theme_.colors.inverseText : theme_.colors.primary;
 
     tft_.drawRoundRect(x, MODE_STRIP_Y, w, MODE_STRIP_H, 4, border);
@@ -1574,12 +1621,14 @@ bool NbdUi::handleModeStripTap(int16_t x, int16_t y) {
   for (int i = 0; i < 6; ++i) {
     int16_t w = MODE_WIDTHS[i];
     if (x >= cursor && x < cursor + w) {
+      const bool hadListContext =
+        state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
       setDisplayedMode(modes[i], true);
       g106_.setMode(state_.mode);
       Serial.printf("[mode-ui] %s -> VFO %c\n",
                     modeLabel(state_.mode),
                     state_.activeVfo == 0 ? 'A' : 'B');
-      drawOperate();
+      refreshOperateDynamic(false, true, hadListContext);
       return true;
     }
     cursor += w + MODE_STRIP_GAP;
@@ -1613,10 +1662,11 @@ void NbdUi::nudgeFrequencyDigit(int digitIndex, int direction) {
     after = (before >= step) ? before - step : 0;
   }
 
+  const bool hadListContext =
+    state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
   setDisplayedFrequency(after, true);
 
-  // Immediate UI preview; confirmed radio/injected reply later becomes
-  // authoritative.
+  // Immediate UI preview; confirmed radio reply later becomes authoritative.
   g106_.setFrequency(after);
 
   spinnerFlashDigit_ = digitIndex;
@@ -1630,7 +1680,7 @@ void NbdUi::nudgeFrequencyDigit(int digitIndex, int direction) {
                 static_cast<unsigned long>(before),
                 static_cast<unsigned long>(after));
 
-  drawOperate();
+  refreshOperateDynamic(true, false, hadListContext);
 }
 
 void NbdUi::header(const char* title, bool back) {
@@ -1669,7 +1719,7 @@ void NbdUi::separator(int16_t y) {
 
 void NbdUi::button(const Rect& r, const char* label, bool filled, bool error) {
   uint16_t accent = error ? theme_.colors.error : theme_.colors.primary;
-  uint16_t bg = filled ? accent : theme_.colors.background;
+  uint16_t bg = filled ? (error ? theme_.colors.error : theme_.colors.selection) : theme_.colors.background;
   uint16_t fg = filled ? theme_.colors.inverseText : accent;
 
   if (filled) {
@@ -1779,12 +1829,75 @@ uint32_t NbdUi::parseEntryHz() const {
   return static_cast<uint32_t>(strtoul(digits.c_str(), nullptr, 10));
 }
 
-void NbdUi::drawOperate() {
-  clear();
+void NbdUi::invalidateOperateCache() {
+  operateCacheValid_ = false;
+  operateSpinnerFlashDrawn_ = -1;
+}
 
-  text("NBD106", 8, 14, theme_.fonts.title, theme_.colors.primary, ML_DATUM);
+void NbdUi::drawOperateFrequency(bool force) {
+  if (screen_ != Screen::Operate) return;
+
+  const String current = formatHzFixed(state_.frequencyHz);
+
+  if (force || !operateCacheValid_) {
+    tft_.fillRect(OPERATE_FREQ.x, OPERATE_FREQ.y,
+                  OPERATE_FREQ.w, OPERATE_FREQ.h,
+                  theme_.colors.background);
+    drawFrequencySpinner(state_.frequencyHz);
+  } else {
+    const String previous = formatHzFixed(operateFrequencyDrawn_);
+    int wheelIndex = 0;
+
+    for (int i = 0; i < current.length() && wheelIndex < 8; ++i) {
+      const char nowDigit = current[i];
+      if (nowDigit < '0' || nowDigit > '9') continue;
+
+      char oldDigit = nowDigit;
+      if (i < previous.length() && previous[i] >= '0' && previous[i] <= '9') {
+        oldDigit = previous[i];
+      }
+
+      const bool changed = oldDigit != nowDigit;
+      const bool flashChanged =
+        wheelIndex == spinnerFlashDigit_ || wheelIndex == operateSpinnerFlashDrawn_;
+
+      if (changed || flashChanged) {
+        const FrequencyWheel& wheel = frequencyWheels_[wheelIndex];
+        tft_.fillRect(wheel.x(), OPERATE_FREQ.y, 26, OPERATE_FREQ.h,
+                      theme_.colors.background);
+        wheel.draw(tft_, theme_, nowDigit,
+                   wheelIndex == spinnerFlashDigit_,
+                   theme_.colors.primaryDim);
+      }
+
+      ++wheelIndex;
+    }
+  }
+
+  operateFrequencyDrawn_ = state_.frequencyHz;
+  operateSpinnerFlashDrawn_ = spinnerFlashDigit_;
+  operateCacheValid_ = true;
+}
+
+void NbdUi::drawOperateMode(bool force) {
+  if (screen_ != Screen::Operate) return;
+  if (!force && operateCacheValid_ && operateModeDrawn_ == state_.mode) return;
+
+  tft_.fillRect(OPERATE_MODE.x, OPERATE_MODE.y,
+                OPERATE_MODE.w, OPERATE_MODE.h,
+                theme_.colors.background);
+  drawModeStrip();
+  operateModeDrawn_ = state_.mode;
+  operateCacheValid_ = true;
+}
+
+void NbdUi::drawOperateSourceStatus() {
+  if (screen_ != Screen::Operate) return;
+
+  tft_.fillRect(78, 0, W - 78, 28, theme_.colors.background);
+
   int listCount = 0;
-  int listPos = workingPosition();
+  const int listPos = workingPosition();
   if (workingSource_ == WorkingSource::Pota) {
     if (!potaSource_.overflow()) listCount = static_cast<int>(potaSource_.spots().size());
   } else if (workingSource_ == WorkingSource::Sota) {
@@ -1793,12 +1906,9 @@ void NbdUi::drawOperate() {
     listCount = static_cast<int>(workingMemories_.size());
   }
 
-  String listStatus;
-  if (listCount > 0) {
-    listStatus = String(listPos >= 0 ? listPos + 1 : 0) + "/" + String(listCount);
-  } else {
-    listStatus = "0/0";
-  }
+  String listStatus = listCount > 0
+    ? String(listPos >= 0 ? listPos + 1 : 0) + "/" + String(listCount)
+    : String("0/0");
 
   if (scanActive_) {
     listStatus = String(scanDirection_ > 0 ? ">> " : "<< ") + listStatus;
@@ -1809,44 +1919,69 @@ void NbdUi::drawOperate() {
   else if (workingSource_ == WorkingSource::Sota) sourceLabel = "SOTA";
   else sourceLabel = "SD CARD";
 
-  String sourceAndPosition = sourceLabel + "  " + listStatus;
-  text(sourceAndPosition, W - 8, 14, theme_.fonts.small,
-       theme_.colors.primary, MR_DATUM);
-  separator(28);
+  text(sourceLabel + "  " + listStatus, W - 8, 14,
+       theme_.fonts.small, theme_.colors.primary, MR_DATUM);
+}
 
-  drawFrequencySpinner(state_.frequencyHz);
+void NbdUi::drawOperateIdentityAndNav() {
+  if (screen_ != Screen::Operate) return;
 
-  drawModeStrip();
-
+  tft_.fillRect(0, 138, W, 101, theme_.colors.background);
   separator(138);
 
   if (activePotaIndex_ >= 0 && activePotaIndex_ < static_cast<int>(potaSource_.spots().size())) {
     const PotaSpot& p = potaSource_.spots()[activePotaIndex_];
-    text(String(p.activator) + " @ " + p.reference, 10, 151, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
+    text(String(p.activator) + " @ " + p.reference, 10, 151,
+         theme_.fonts.body, theme_.colors.primary, ML_DATUM);
     text(p.tags, 10, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
   } else if (activeSotaIndex_ >= 0 && activeSotaIndex_ < static_cast<int>(sotaSource_.spots().size())) {
     const SotaSpot& p = sotaSource_.spots()[activeSotaIndex_];
-    text(String(p.activator) + " @ " + p.reference, 10, 151, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
+    text(String(p.activator) + " @ " + p.reference, 10, 151,
+         theme_.fonts.body, theme_.colors.primary, ML_DATUM);
     text(p.tags, 10, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
   } else if (state_.activeMemory >= 0 && state_.activeMemory < memoryStore_.count()) {
     const Memory* memory = memoryStore_.get(static_cast<size_t>(state_.activeMemory));
     if (memory) {
-      const Memory& m = *memory;
-      text(m.name, 10, 151, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
-      text(m.tags, 10, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
-      if (m.favorite) {
+      text(memory->name, 10, 151, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
+      text(memory->tags, 10, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+      if (memory->favorite) {
         text("*", W - 18, 160, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
       }
     }
   } else {
-    String vfoLabel = String("VFO ") + (state_.activeVfo == 0 ? "A" : "B");
+    const String vfoLabel = String("VFO ") + (state_.activeVfo == 0 ? "A" : "B");
     text(vfoLabel, 10, 151, theme_.fonts.body, theme_.colors.primary, ML_DATUM);
     text("Working frequency", 10, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
   }
 
   button(OPERATE_PREV, "<", false);
-  button(OPERATE_VFO, state_.activeVfo == 0 ? "VFO A" : "VFO B", state_.activeMemory < 0 && activePotaIndex_ < 0 && activeSotaIndex_ < 0);
+  button(OPERATE_VFO,
+         state_.activeVfo == 0 ? "VFO A" : "VFO B",
+         state_.activeMemory < 0 && activePotaIndex_ < 0 && activeSotaIndex_ < 0);
   button(OPERATE_NEXT, ">", false);
+}
+
+void NbdUi::refreshOperateDynamic(bool frequency, bool mode, bool context) {
+  if (screen_ != Screen::Operate) return;
+  if (context) {
+    drawOperateSourceStatus();
+    drawOperateIdentityAndNav();
+  }
+  if (frequency) drawOperateFrequency(false);
+  if (mode) drawOperateMode(false);
+}
+
+void NbdUi::drawOperate() {
+  clear();
+  invalidateOperateCache();
+
+  text("NBD106", 8, 14, theme_.fonts.title, theme_.colors.primary, ML_DATUM);
+  drawOperateSourceStatus();
+  separator(28);
+
+  drawOperateFrequency(true);
+  drawOperateMode(true);
+  drawOperateIdentityAndNav();
 
   button(OPERATE_MEM_BTN, "LIST", false);
   button(OPERATE_AUDIO_BTN, "KEY", false);
@@ -1923,11 +2058,11 @@ void NbdUi::drawMemories() {
     const Memory& m = *memory;
     bool active = (state_.activeMemory == dbIndex);
 
-    if (active) tft_.fillRect(0, y, W, MEM_ROW_H - 1, theme_.colors.primary);
+    if (active) tft_.fillRect(0, y, W, MEM_ROW_H - 1, theme_.colors.selection);
 
     uint16_t primary = active ? theme_.colors.inverseText : theme_.colors.primary;
     uint16_t dim = active ? theme_.colors.inverseText : theme_.colors.textDim;
-    uint16_t bg = active ? theme_.colors.primary : theme_.colors.background;
+    uint16_t bg = active ? theme_.colors.selection : theme_.colors.background;
 
     tft_.setTextColor(primary, bg);
     tft_.setTextFont(theme_.fonts.body);
@@ -2098,26 +2233,21 @@ void NbdUi::drawMode() {
 
 void NbdUi::drawAudio() {
   clear();
-  header("AUDIO");
+  header("AUDIO / RF");
 
-  text("VOLUME", 12, 50, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  text("AF GAIN", 12, 50, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
   button(Rect{8, 64, 44, 42}, "-", false);
   text(String(state_.volume), W / 2, 85, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
   button(Rect{188, 64, 44, 42}, "+", false);
 
   button(Rect{50, 120, 140, 38}, state_.muted ? "MUTED" : "MUTE", state_.muted);
 
-  text("RF GAIN", 12, 170, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
-  button(Rect{8, 176, 44, 36}, "-", false);
-  text(String(state_.rfGain), W / 2, 194, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
-  button(Rect{188, 176, 44, 36}, "+", false);
+  text("RX FRONT END", 12, 174, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
+  button(Rect{8, 184, 68, 40}, "ATT", state_.rxFrontEnd == RxFrontEnd::ATT);
+  button(Rect{86, 184, 68, 40}, "NONE", state_.rxFrontEnd == RxFrontEnd::NONE);
+  button(Rect{164, 184, 68, 40}, "PRE", state_.rxFrontEnd == RxFrontEnd::PRE);
 
-  text("SQUELCH", 12, 222, theme_.fonts.small, theme_.colors.textDim, ML_DATUM);
-  button(Rect{8, 228, 44, 36}, "-", false);
-  text(String(state_.squelch), W / 2, 246, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
-  button(Rect{188, 228, 44, 36}, "+", false);
-
-  button(Rect{10, 278, 220, 34}, "DONE", true);
+  button(Rect{10, 250, 220, 44}, "DONE", true);
 }
 
 
@@ -2631,9 +2761,8 @@ void NbdUi::stepPotaSpot(int direction) {
   const int count = static_cast<int>(spots.size());
   pos = (pos + direction + count) % count;
   loadPotaSpot(pos);
-  // loadPotaSpot updates the state and CAT target; PREV/NEXT from Operate must
-  // also repaint so the new spot is visible immediately.
-  drawOperate();
+  // Update only the live Operate regions; avoid a full-screen flash.
+  refreshOperateDynamic(true, true, true);
 }
 
 void NbdUi::fetchSotaSpots() {
@@ -2683,7 +2812,7 @@ void NbdUi::stepSotaSpot(int direction) {
   const int count = static_cast<int>(spots.size());
   pos = (pos + direction + count) % count;
   loadSotaSpot(pos);
-  drawOperate();
+  refreshOperateDynamic(true, true, true);
 }
 
 void NbdUi::drawSotaSource() {
@@ -2836,7 +2965,7 @@ void NbdUi::drawWebInterface() {
          theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
   }
 
-  text("v0.1.0: feature-complete pre-radio baseline", W / 2, 278,
+  text(String("v") + NBD106_VERSION + ": " + NBD106_VERSION_NOTE, W / 2, 278,
        theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
   text("Same SD memory database as the CYD", W / 2, 298,
        theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
@@ -3142,17 +3271,21 @@ void NbdUi::webStepWorkingMemory(int direction) {
 void NbdUi::webSetFrequency(uint32_t hz) {
   stopScan();
   if (hz == 0) return;
+  const bool hadListContext =
+    state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
   setDisplayedFrequency(hz, true);
   g106_.setFrequency(hz);
-  if (screen_ == Screen::Operate) drawOperate();
+  if (screen_ == Screen::Operate) refreshOperateDynamic(true, false, hadListContext);
   Serial.printf("[web-radio] frequency=%lu\n", static_cast<unsigned long>(hz));
 }
 
 void NbdUi::webSetMode(G106Mode mode) {
   stopScan();
+  const bool hadListContext =
+    state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
   setDisplayedMode(mode, true);
   g106_.setMode(mode);
-  if (screen_ == Screen::Operate) drawOperate();
+  if (screen_ == Screen::Operate) refreshOperateDynamic(false, true, hadListContext);
   Serial.printf("[web-radio] mode=%s\n", modeLabel(mode));
 }
 
@@ -3163,7 +3296,7 @@ void NbdUi::webVfoButtonPressed() {
 
 void NbdUi::webSetG106Link(bool enabled) {
   g106_.setLinkEnabled(enabled);
-  if (screen_ == Screen::G106Connection || screen_ == Screen::Operate) draw();
+  if (screen_ == Screen::G106Connection) drawG106Connection();
   Serial.printf("[web-radio] link=%s\n", enabled ? "on" : "off");
 }
 
@@ -3206,7 +3339,7 @@ void NbdUi::drawAboutContent() {
   text("NBD106", W / 2, 60, theme_.fonts.heading, theme_.colors.primary, MC_DATUM);
   text("G106 Radio Controller", W / 2, 86, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
 
-  text("Firmware  0.1.0", 12, 120, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
+  text(String("Firmware  ") + NBD106_VERSION, 12, 120, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
   text("Hardware  CYD", 12, 142, theme_.fonts.small, theme_.colors.primary, ML_DATUM);
 
   text("Designed by", W / 2, 184, theme_.fonts.small, theme_.colors.textDim, MC_DATUM);

@@ -11,6 +11,20 @@ enum class G106Mode : uint8_t {
   AM,
   CW
 };
+enum class RxFrontEnd : uint8_t {
+  ATT,
+  NONE,
+  PRE
+};
+
+inline const char* rxFrontEndLabel(RxFrontEnd state) {
+  switch (state) {
+    case RxFrontEnd::ATT:  return "ATT";
+    case RxFrontEnd::NONE: return "NONE";
+    case RxFrontEnd::PRE:  return "PRE";
+  }
+  return "NONE";
+}
 
 inline const char* modeLabel(G106Mode mode) {
   switch (mode) {
@@ -64,8 +78,7 @@ struct AppState {
   int memoryCursor = 0;
 
   int volume = 50;
-  int rfGain = 75;
-  int squelch = 10;
+  RxFrontEnd rxFrontEnd = RxFrontEnd::NONE;
   bool muted = false;
   bool g106Connected = false;
 };

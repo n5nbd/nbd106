@@ -8,6 +8,7 @@ struct ThemeColors {
   uint16_t surface;
   uint16_t primary;
   uint16_t primaryDim;
+  uint16_t selection;
   uint16_t text;
   uint16_t textDim;
   uint16_t inverseText;
@@ -38,135 +39,33 @@ struct Theme {
   ThemeMetrics metrics;
 };
 
-// Default NBD106 visual identity.
-// Rich amber on black, dim amber secondary text, red only for real errors.
-static const Theme NBD_AMBER = {
-  "NBD Amber",
-  {
-    0x0000, // background: #000000
-    0x1880, // surface:    #1A1200
-    0xFD80, // primary:    #FFB000
-    0xF300, // primaryDim: orange-amber; same panel-compensated family as dim text
-    0xFD80, // text
-    0xF300, // textDim: orange-amber; deliberately red-shifted to cancel CYD green cast
-    0x0000, // inverseText
-    0xFD80, // border
-    0xE1C6  // error:      #E53935
-  },
-  {
-    0, // frequency uses FreeMonoBold18pt7b
-    2, // title
-    4, // heading
-    2, // body
-    2, // button
-    2  // small
-  },
-  {
-    2, // borderWidth
-    6, // cornerRadius
-    6, // spacing
-    42 // touchMinimum
-  }
-};
+// NBD106 themes are intentionally flat and strictly two-color. Every visual
+// token resolves to either the theme background or its primary foreground.
+// Selected controls invert those two colors instead of introducing a shade.
+#define NBD_FLAT_THEME(themeName, bg, fg) \
+  { themeName, \
+    { bg, bg, fg, fg, fg, fg, fg, bg, fg, fg }, \
+    { 0, 2, 4, 2, 2, 2 }, \
+    { 2, 6, 6, 42 } }
 
+static const Theme NBD_AMBER =
+  NBD_FLAT_THEME("NBD Amber", 0x0000, 0xFD80);
 
-// Maximum-contrast monochrome theme for bright environments and small controls.
-static const Theme NBD_HIGH_CONTRAST = {
-  "Dark",
-  {
-    0x0000, // background: black
-    0x2104, // surface: dark gray
-    0xFFFF, // primary: white
-    0xBDF7, // primaryDim: light gray
-    0xFFFF, // text: white
-    0xBDF7, // textDim: light gray
-    0x0000, // inverseText: black
-    0xFFFF, // border: white
-    0xFFFF  // error: white (keep this theme strictly monochrome)
-  },
-  {
-    0, 2, 4, 2, 2, 2
-  },
-  {
-    2, 6, 6, 42
-  }
-};
+static const Theme NBD_HIGH_CONTRAST =
+  NBD_FLAT_THEME("Dark", 0x0000, 0xFFFF);
 
-// Inverted maximum-contrast theme: white field with black controls/text.
-static const Theme NBD_HIGH_CONTRAST_INVERTED = {
-  "Light",
-  {
-    0xFFFF, // background: white
-    0xDEFB, // surface: light gray
-    0x0000, // primary: black
-    0x4208, // primaryDim: dark gray
-    0x0000, // text: black
-    0x4208, // textDim: dark gray
-    0xFFFF, // inverseText: white
-    0x0000, // border: black
-    0x0000  // error: black (keep this theme strictly monochrome)
-  },
-  {
-    0, 2, 4, 2, 2, 2
-  },
-  {
-    2, 6, 6, 42
-  }
-};
+static const Theme NBD_HIGH_CONTRAST_INVERTED =
+  NBD_FLAT_THEME("Light", 0xFFFF, 0x0000);
 
+static const Theme NBD_RED =
+  NBD_FLAT_THEME("Red", 0x0000, 0xF800);
 
-// Red on black.
-static const Theme NBD_RED = {
-  "Red",
-  {
-    0x0000, // background: black
-    0x1800, // surface: very dark red
-    0xF800, // primary: red
-    0xA800, // primaryDim: dim red
-    0xF800, // text
-    0xA800, // textDim
-    0x0000, // inverseText: black
-    0xF800, // border
-    0xFFFF  // error: white for separation from normal red UI
-  },
-  { 0, 2, 4, 2, 2, 2 },
-  { 2, 6, 6, 42 }
-};
+static const Theme NBD_BLUE =
+  NBD_FLAT_THEME("Blue", 0x0000, 0x001F);
 
-// Blue on black.
-static const Theme NBD_BLUE = {
-  "Blue",
-  {
-    0x0000, // background: black
-    0x0010, // surface: very dark blue
-    0x001F, // primary: blue
-    0x0014, // primaryDim: dim blue
-    0x001F, // text
-    0x0014, // textDim
-    0xFFFF, // inverseText: white
-    0x001F, // border
-    0xF800  // error: red
-  },
-  { 0, 2, 4, 2, 2, 2 },
-  { 2, 6, 6, 42 }
-};
+static const Theme NBD_GREEN =
+  NBD_FLAT_THEME("Green", 0x0000, 0x07E0);
 
-// Green on black.
-static const Theme NBD_GREEN = {
-  "Green",
-  {
-    0x0000, // background: black
-    0x0200, // surface: very dark green
-    0x07E0, // primary: green
-    0x04A0, // primaryDim: dim green
-    0x07E0, // text
-    0x04A0, // textDim
-    0x0000, // inverseText: black
-    0x07E0, // border
-    0xF800  // error: red
-  },
-  { 0, 2, 4, 2, 2, 2 },
-  { 2, 6, 6, 42 }
-};
+#undef NBD_FLAT_THEME
 
 } // namespace nbd

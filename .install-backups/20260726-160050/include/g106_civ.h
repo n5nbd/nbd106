@@ -7,7 +7,7 @@ namespace nbd {
 namespace g106civ {
 
 // G106-specific CI-V constants. Intentionally not generic.
-static constexpr uint8_t RADIO_ADDR = 0x70;
+static constexpr uint8_t RADIO_ADDR = 0x88;
 static constexpr uint8_t CONTROLLER_ADDR = 0xE0;
 
 static constexpr uint8_t CMD_VFO = 0x25;

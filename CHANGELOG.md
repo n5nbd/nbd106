@@ -1,3 +1,57 @@
+
+## 0.1.5 - Flat themes and simplified radio page
+
+- Removed the duplicate four-card status panel between web navigation and the RADIO tuning controls.
+- Reduced every CYD and web theme to exactly two flat colors: background and primary.
+- Removed theme-family surfaces, dim text, selection shades, soft borders, and separate error colors.
+- Standardized selected buttons, active modes, active navigation, active VFO/scan controls, and selected tags as strict foreground/background inversions.
+- Kept one centralized firmware version across boot, CYD About/splash, and web About.
+## 0.1.4 - RX front end and softer selections
+
+- Replaced the ineffective G106 RF-gain slider with ATT / NONE / PRE controls.
+- Added Xiegu CI-V ATT and PRE polling/control to the shared radio core.
+- Added the same RX front-end control to the CYD and web interface.
+- Changed active/primary fills from glaring full-intensity theme colors to softer theme-family selection shades.
+- Made selected web tags use the same reversed filled treatment as mode buttons.
+
+## 0.1.3 / v084 Web radio parity and gain controls
+
+- Added web frequency tuning wheels for all eight frequency digits, with upper/lower arrow controls and mouse-wheel tuning.
+- Web tuning changes are reflected immediately and coalesced before CAT transmission.
+- Changed SD memory-list behavior: single-click opens the memory editor; double-click loads the memory into the radio and returns to RADIO.
+- Added shared AF gain and RF gain controls to the CYD Audio page and web CONFIG panel.
+- Added CI-V 0x14 AF/RF level query, set, parsing, polling, and console diagnostics.
+- Removed squelch from the shared model and both user interfaces.
+- Firmware version 0.1.3 remains centrally sourced for boot, CYD About/splash, and web About.
+
+## 0.1.2 / v083 Smooth CAT and partial redraws
+
+- Validated direct G106 CAT operation on GPIO35 RX / GPIO22 TX with destination address 0x70, 19200 baud, 8N1.
+- Increased live synchronization to 250 ms frequency polling and 750 ms mode polling.
+- Added coalesced operator writes so rapid digit taps send only the newest pending frequency.
+- Spaced VFO, frequency, and mode writes by 35 ms instead of issuing back-to-back CAT frames.
+- Disabled verbose CAT logging by default while retaining `g106 catlog on` for diagnostics.
+- Ignored local echoed controller frames; only directional radio replies update state.
+- Suppressed revisions for unchanged poll replies, eliminating redundant display work.
+- Replaced full Operate-screen redraws with partial updates of changed frequency digits, the mode strip, source/status, and identity/navigation regions.
+- Firmware version 0.1.2 is sourced centrally for boot, CYD About/splash, and web About.
+
+## 0.1.1 / v082 G106 RX-pad diagnostics
+
+- Restored visible firmware versioning on the boot log, CYD About screen, splash, and web About screen.
+- Added a single `nbd_version.h` version source for firmware-visible version strings.
+- Disabled the Arduino-ESP32 default UART RX internal pull before every UART2 `begin()` because GPIO35 has no internal pull resistor.
+- Added physical GPIO35 line sampling after every read-only probe query, reporting idle state, low samples, and transitions independently of UART decoding.
+- Retained GPIO35 RX / GPIO22 TX, 19200 baud, the bounded read-only protocol sweep, and raw-byte logging.
+
+## v081 G106 bounded protocol probe
+
+- Restored the verified CYD P3 GPIO35 RX / GPIO22 TX wiring and 19200 8N1 baseline.
+- Added raw UART RX byte logging that does not depend on CI-V framing or parser acceptance.
+- Added `g106 probe`, a bounded read-only sweep of 8N1/8N2, addresses 0x70/0x88/0xA4/broadcast, and 0x25/0x26/0x03/0x04 queries.
+- Normal polling and UI write frames are blocked during the probe; the hardware link is forced OFF when the probe completes.
+- Added `g106 rawlog on|off` and probe state to the diagnostic console.
+
 ## 0.1.0
 
 First non-alpha software baseline.

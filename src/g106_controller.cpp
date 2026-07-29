@@ -5,24 +5,53 @@ namespace nbd {
 G106Controller::G106Controller(HardwareSerial& radioSerial)
   : radio_(radioSerial),
     linkEnabled_(false),
-    catLog_(true),
+    catLog_(false),
     haveFrequency_(false),
     haveMode_(false),
+    haveAfGain_(false),
+    haveAttenuator_(false),
+    havePreamp_(false),
     connected_(false),
     frequencyHz_(0),
     mode_(G106Mode::USB),
+    afGain_(50),
+    attenuatorOn_(false),
+    preampOn_(false),
     stateRevision_(0),
     frequencyRevision_(0),
     modeRevision_(0),
+    afGainRevision_(0),
+    frontEndRevision_(0),
     lastValidRxAt_(0),
-    nextPollAt_(0),
-    pollModeNext_(false),
+    nextFrequencyPollAt_(0),
+    nextModePollAt_(0),
+    nextAfGainPollAt_(0),
+    nextFrontEndPollAt_(0),
+    pollPreampNext_(false),
+    lastTxAt_(0),
+    pendingVfoWrite_(false),
+    pendingVfoIndex_(0),
+    pendingFrequencyWrite_(false),
+    pendingFrequencyHz_(0),
+    pendingModeWrite_(false),
+    pendingMode_(G106Mode::USB),
+    pendingAfGainWrite_(false),
+    pendingAfGain_(50),
+    pendingFrontEndWrite_(false),
+    pendingFrontEnd_(RxFrontEnd::NONE),
     rxBuf_{0},
     rxLen_(0) {}
 
 void G106Controller::begin() {
   rxLen_ = 0;
   consoleLine_.reserve(180);
+}
+
+void G106Controller::scheduleInitialPolls(uint32_t now) {
+  nextFrequencyPollAt_ = now;
+  nextModePollAt_ = now + MIN_COMMAND_GAP_MS;
+  nextAfGainPollAt_ = now + 2 * MIN_COMMAND_GAP_MS;
+  nextFrontEndPollAt_ = now + 3 * MIN_COMMAND_GAP_MS;
 }
 
 void G106Controller::tick() {
@@ -32,18 +61,37 @@ void G106Controller::tick() {
 
   const uint32_t now = millis();
 
-  // While the CAT link is enabled, gently alternate selected-VFO frequency
-  // and mode queries. This keeps NBD106 synchronized with front-panel radio
-  // changes without introducing continuous S-meter polling.
-  if (linkEnabled_ && (nextPollAt_ == 0 || static_cast<int32_t>(now - nextPollAt_) >= 0)) {
-    if (pollModeNext_) requestMode();
-    else requestFrequency();
+  if (linkEnabled_ && static_cast<uint32_t>(now - lastTxAt_) >= MIN_COMMAND_GAP_MS) {
+    if (!servicePendingWrites(now)) {
+      const bool frequencyDue =
+        nextFrequencyPollAt_ == 0 || static_cast<int32_t>(now - nextFrequencyPollAt_) >= 0;
+      const bool modeDue =
+        nextModePollAt_ == 0 || static_cast<int32_t>(now - nextModePollAt_) >= 0;
+      const bool afGainDue =
+        nextAfGainPollAt_ == 0 || static_cast<int32_t>(now - nextAfGainPollAt_) >= 0;
+      const bool frontEndDue =
+        nextFrontEndPollAt_ == 0 || static_cast<int32_t>(now - nextFrontEndPollAt_) >= 0;
 
-    pollModeNext_ = !pollModeNext_;
-    nextPollAt_ = now + POLL_INTERVAL_MS;
+      if (frequencyDue) {
+        requestFrequency();
+        nextFrequencyPollAt_ = now + FREQUENCY_POLL_INTERVAL_MS;
+      } else if (modeDue) {
+        requestMode();
+        nextModePollAt_ = now + MODE_POLL_INTERVAL_MS;
+      } else if (afGainDue) {
+        requestAfGain();
+        nextAfGainPollAt_ = now + AF_GAIN_POLL_INTERVAL_MS;
+      } else if (frontEndDue) {
+        if (pollPreampNext_) requestPreamp();
+        else requestAttenuator();
+        pollPreampNext_ = !pollPreampNext_;
+        nextFrontEndPollAt_ = now + FRONT_END_POLL_INTERVAL_MS;
+      }
+    }
   }
 
-  if (connected_ && lastValidRxAt_ != 0 && now - lastValidRxAt_ > 3600) {
+  if (connected_ && lastValidRxAt_ != 0 &&
+      static_cast<uint32_t>(now - lastValidRxAt_) > CONNECTION_TIMEOUT_MS) {
     connected_ = false;
     ++stateRevision_;
   }
@@ -57,16 +105,129 @@ void G106Controller::sendFrame(const g106civ::Frame& frame) {
     Serial.println(g106civ::frameToHex(frame.bytes, frame.length));
   }
 
-  if (linkEnabled_) {
-    radio_.write(frame.bytes, frame.length);
-    radio_.flush();
-  } else if (catLog_) {
-    Serial.println("[G106 TX] link disabled; frame not written to radio");
+  if (!linkEnabled_) {
+    if (catLog_) Serial.println("[G106 TX] link disabled; frame not written to radio");
+    return;
   }
+
+  radio_.write(frame.bytes, frame.length);
+  radio_.flush();
+  lastTxAt_ = millis();
+}
+
+bool G106Controller::servicePendingWrites(uint32_t now) {
+  if (!linkEnabled_) return false;
+
+  if (pendingVfoWrite_) {
+    pendingVfoWrite_ = false;
+    sendFrame(g106civ::selectVfo(pendingVfoIndex_));
+    nextFrequencyPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+    nextModePollAt_ = now + WRITE_CONFIRM_DELAY_MS + MIN_COMMAND_GAP_MS;
+    return true;
+  }
+
+  if (pendingFrequencyWrite_) {
+    const uint32_t hz = pendingFrequencyHz_;
+    pendingFrequencyWrite_ = false;
+    sendFrame(g106civ::setFrequency(hz));
+    nextFrequencyPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+    return true;
+  }
+
+  if (pendingModeWrite_) {
+    const G106Mode mode = pendingMode_;
+    pendingModeWrite_ = false;
+    sendFrame(g106civ::setMode(mode));
+    nextModePollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+    return true;
+  }
+
+  if (pendingAfGainWrite_) {
+    const uint8_t percent = pendingAfGain_;
+    pendingAfGainWrite_ = false;
+    sendFrame(g106civ::setAfGain(percent));
+    nextAfGainPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+    return true;
+  }
+
+  if (pendingFrontEndWrite_) {
+    if (!haveAttenuator_) {
+      requestAttenuator();
+      nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+      return true;
+    }
+    if (!havePreamp_) {
+      requestPreamp();
+      nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+      return true;
+    }
+
+    const bool oldKnown = true;
+    const RxFrontEnd oldState = frontEnd();
+
+    if (pendingFrontEnd_ == RxFrontEnd::PRE) {
+      if (attenuatorOn_) {
+        sendFrame(g106civ::toggleAttenuator());
+        attenuatorOn_ = false;
+        noteFrontEndStateChange(oldKnown, oldState);
+        nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+        return true;
+      }
+      if (!preampOn_) {
+        sendFrame(g106civ::setPreamp(true));
+        preampOn_ = true;
+        pendingFrontEndWrite_ = false;
+        noteFrontEndStateChange(oldKnown, oldState);
+        nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+        return true;
+      }
+    } else if (pendingFrontEnd_ == RxFrontEnd::ATT) {
+      if (preampOn_) {
+        sendFrame(g106civ::setPreamp(false));
+        preampOn_ = false;
+        noteFrontEndStateChange(oldKnown, oldState);
+        nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+        return true;
+      }
+      if (!attenuatorOn_) {
+        sendFrame(g106civ::toggleAttenuator());
+        attenuatorOn_ = true;
+        pendingFrontEndWrite_ = false;
+        noteFrontEndStateChange(oldKnown, oldState);
+        nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+        return true;
+      }
+    } else {
+      if (preampOn_) {
+        sendFrame(g106civ::setPreamp(false));
+        preampOn_ = false;
+        noteFrontEndStateChange(oldKnown, oldState);
+        nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+        return true;
+      }
+      if (attenuatorOn_) {
+        sendFrame(g106civ::toggleAttenuator());
+        attenuatorOn_ = false;
+        pendingFrontEndWrite_ = false;
+        noteFrontEndStateChange(oldKnown, oldState);
+        nextFrontEndPollAt_ = now + WRITE_CONFIRM_DELAY_MS;
+        return true;
+      }
+    }
+
+    pendingFrontEndWrite_ = false;
+  }
+
+  return false;
 }
 
 void G106Controller::selectVfo(uint8_t index) {
-  sendFrame(g106civ::selectVfo(index));
+  if (!linkEnabled_) {
+    if (catLog_) Serial.println("[G106 TX] link disabled; VFO write dropped");
+    return;
+  }
+  pendingVfoIndex_ = index ? 1 : 0;
+  pendingVfoWrite_ = true;
 }
 
 void G106Controller::requestFrequency() {
@@ -74,7 +235,12 @@ void G106Controller::requestFrequency() {
 }
 
 void G106Controller::setFrequency(uint32_t hz) {
-  sendFrame(g106civ::setFrequency(hz));
+  if (!linkEnabled_) {
+    if (catLog_) Serial.println("[G106 TX] link disabled; frequency write dropped");
+    return;
+  }
+  pendingFrequencyHz_ = hz;
+  pendingFrequencyWrite_ = true;
 }
 
 void G106Controller::requestMode() {
@@ -82,18 +248,66 @@ void G106Controller::requestMode() {
 }
 
 void G106Controller::setMode(G106Mode mode) {
-  sendFrame(g106civ::setMode(mode));
+  if (!linkEnabled_) {
+    if (catLog_) Serial.println("[G106 TX] link disabled; mode write dropped");
+    return;
+  }
+  pendingMode_ = mode;
+  pendingModeWrite_ = true;
+}
+
+void G106Controller::requestAfGain() {
+  sendFrame(g106civ::getAfGain());
+}
+
+void G106Controller::setAfGain(uint8_t percent) {
+  if (!linkEnabled_) {
+    if (catLog_) Serial.println("[G106 TX] link disabled; AF gain write dropped");
+    return;
+  }
+  pendingAfGain_ = percent > 100 ? 100 : percent;
+  pendingAfGainWrite_ = true;
+}
+
+void G106Controller::requestAttenuator() {
+  sendFrame(g106civ::getAttenuator());
+}
+
+void G106Controller::requestPreamp() {
+  sendFrame(g106civ::getPreamp());
+}
+
+void G106Controller::requestFrontEnd() {
+  haveAttenuator_ = false;
+  havePreamp_ = false;
+  nextFrontEndPollAt_ = millis();
+  pollPreampNext_ = false;
+}
+
+void G106Controller::setFrontEnd(RxFrontEnd state) {
+  if (!linkEnabled_) {
+    if (catLog_) Serial.println("[G106 TX] link disabled; RX front-end write dropped");
+    return;
+  }
+  pendingFrontEnd_ = state;
+  pendingFrontEndWrite_ = true;
+}
+
+void G106Controller::noteFrontEndStateChange(bool oldKnown, RxFrontEnd oldState) {
+  const bool newKnown = haveAttenuator_ && havePreamp_;
+  if (newKnown && (!oldKnown || oldState != frontEnd())) {
+    ++frontEndRevision_;
+    ++stateRevision_;
+  }
 }
 
 void G106Controller::syncNow() {
   if (!linkEnabled_) return;
-
-  // A manual sync asks for both authoritative values immediately. The
-  // periodic alternating poll then resumes at its normal low rate.
-  requestFrequency();
-  requestMode();
-  pollModeNext_ = false;
-  nextPollAt_ = millis() + POLL_INTERVAL_MS;
+  const uint32_t now = millis();
+  nextFrequencyPollAt_ = now;
+  nextModePollAt_ = now + MIN_COMMAND_GAP_MS;
+  nextAfGainPollAt_ = now + 2 * MIN_COMMAND_GAP_MS;
+  nextFrontEndPollAt_ = now + 3 * MIN_COMMAND_GAP_MS;
 }
 
 void G106Controller::setLinkEnabled(bool enabled) {
@@ -102,11 +316,18 @@ void G106Controller::setLinkEnabled(bool enabled) {
   linkEnabled_ = enabled;
 
   if (linkEnabled_) {
-    pollModeNext_ = false;
-    nextPollAt_ = 0;
-    Serial.println("[G106] hardware link enabled; automatic frequency/mode sync active");
+    scheduleInitialPolls(millis());
+    Serial.println("[G106] hardware link enabled; frequency/mode/audio/front-end sync active");
   } else {
-    nextPollAt_ = 0;
+    nextFrequencyPollAt_ = 0;
+    nextModePollAt_ = 0;
+    nextAfGainPollAt_ = 0;
+    nextFrontEndPollAt_ = 0;
+    pendingVfoWrite_ = false;
+    pendingFrequencyWrite_ = false;
+    pendingModeWrite_ = false;
+    pendingAfGainWrite_ = false;
+    pendingFrontEndWrite_ = false;
     lastValidRxAt_ = 0;
     if (connected_) {
       connected_ = false;
@@ -123,11 +344,8 @@ void G106Controller::receiveByte(uint8_t b) {
   }
 
   if (rxLen_ == 1) {
-    if (b == 0xFE) {
-      rxBuf_[rxLen_++] = b;
-    } else {
-      rxLen_ = (b == 0xFE) ? 1 : 0;
-    }
+    if (b == 0xFE) rxBuf_[rxLen_++] = b;
+    else rxLen_ = 0;
     return;
   }
 
@@ -152,7 +370,7 @@ void G106Controller::handleFrame(
 ) {
   Stream& out = console ? *console : Serial;
 
-  if (catLog_) {
+  if (catLog_ || injected) {
     out.print(injected ? "[G106 INJECT] " : "[G106 RX] ");
     out.println(g106civ::frameToHex(bytes, length));
   }
@@ -163,39 +381,100 @@ void G106Controller::handleFrame(
     return;
   }
 
+  const bool connectionChanged = !connected_;
   connected_ = true;
   lastValidRxAt_ = millis();
 
   if (parsed.isFrequency) {
+    const bool valueChanged = !haveFrequency_ || frequencyHz_ != parsed.frequencyHz;
     frequencyHz_ = parsed.frequencyHz;
     haveFrequency_ = true;
-    ++frequencyRevision_;
-    ++stateRevision_;
 
-    out.print("[G106] confirmed frequency ");
-    out.print(frequencyHz_);
-    out.println(" Hz");
+    if (valueChanged) {
+      ++frequencyRevision_;
+      ++stateRevision_;
+    } else if (connectionChanged) {
+      ++stateRevision_;
+    }
+
+    if (catLog_ || injected) {
+      out.print("[G106] confirmed frequency ");
+      out.print(frequencyHz_);
+      out.println(" Hz");
+    }
     return;
   }
 
   if (parsed.isMode) {
+    const bool valueChanged = !haveMode_ || mode_ != parsed.mode;
     mode_ = parsed.mode;
     haveMode_ = true;
-    ++modeRevision_;
-    ++stateRevision_;
 
-    out.print("[G106] confirmed mode ");
-    out.println(modeLabel(mode_));
+    if (valueChanged) {
+      ++modeRevision_;
+      ++stateRevision_;
+    } else if (connectionChanged) {
+      ++stateRevision_;
+    }
+
+    if (catLog_ || injected) {
+      out.print("[G106] confirmed mode ");
+      out.println(modeLabel(mode_));
+    }
     return;
   }
 
-  if (parsed.isAck) {
-    out.println("[G106] ACK");
+  if (parsed.isAfGain) {
+    const bool valueChanged = !haveAfGain_ || afGain_ != parsed.levelPercent;
+    afGain_ = parsed.levelPercent;
+    haveAfGain_ = true;
+    if (valueChanged) {
+      ++afGainRevision_;
+      ++stateRevision_;
+    } else if (connectionChanged) {
+      ++stateRevision_;
+    }
+    if (catLog_ || injected) {
+      out.print("[G106] confirmed AF gain ");
+      out.print(afGain_);
+      out.println('%');
+    }
     return;
   }
 
-  if (parsed.isNak) {
-    out.println("[G106] NAK");
+  if (parsed.isAttenuator) {
+    const bool oldKnown = haveAttenuator_ && havePreamp_;
+    const RxFrontEnd oldState = frontEnd();
+    attenuatorOn_ = parsed.switchOn;
+    haveAttenuator_ = true;
+    noteFrontEndStateChange(oldKnown, oldState);
+    if (connectionChanged) ++stateRevision_;
+    if (catLog_ || injected) {
+      out.print("[G106] confirmed ATT ");
+      out.println(attenuatorOn_ ? "ON" : "OFF");
+    }
+    return;
+  }
+
+  if (parsed.isPreamp) {
+    const bool oldKnown = haveAttenuator_ && havePreamp_;
+    const RxFrontEnd oldState = frontEnd();
+    preampOn_ = parsed.switchOn;
+    havePreamp_ = true;
+    noteFrontEndStateChange(oldKnown, oldState);
+    if (connectionChanged) ++stateRevision_;
+    if (catLog_ || injected) {
+      out.print("[G106] confirmed PRE ");
+      out.println(preampOn_ ? "ON" : "OFF");
+    }
+    return;
+  }
+
+  if (connectionChanged) ++stateRevision_;
+
+  if (catLog_ || injected) {
+    if (parsed.isAck) out.println("[G106] ACK");
+    else if (parsed.isNak) out.println("[G106] NAK");
   }
 }
 
@@ -224,34 +503,20 @@ size_t G106Controller::parseHexBytes(
   int i = 0;
 
   while (i < static_cast<int>(hex.length()) && count < maxLen) {
-    while (
-      i < static_cast<int>(hex.length()) &&
-      isspace(static_cast<unsigned char>(hex[i]))
-    ) {
-      ++i;
-    }
-
+    while (i < static_cast<int>(hex.length()) &&
+           isspace(static_cast<unsigned char>(hex[i]))) ++i;
     if (i >= static_cast<int>(hex.length())) break;
 
     const int start = i;
-
-    while (
-      i < static_cast<int>(hex.length()) &&
-      !isspace(static_cast<unsigned char>(hex[i]))
-    ) {
-      ++i;
-    }
+    while (i < static_cast<int>(hex.length()) &&
+           !isspace(static_cast<unsigned char>(hex[i]))) ++i;
 
     String token = hex.substring(start, i);
-    if (token.startsWith("0x") || token.startsWith("0X")) {
-      token = token.substring(2);
-    }
-
+    if (token.startsWith("0x") || token.startsWith("0X")) token = token.substring(2);
     if (token.length() == 0 || token.length() > 2) return 0;
 
     char* end = nullptr;
     long v = strtol(token.c_str(), &end, 16);
-
     if (!end || *end != '\0' || v < 0 || v > 255) return 0;
     out[count++] = static_cast<uint8_t>(v);
   }
@@ -287,6 +552,7 @@ bool G106Controller::sendRawHex(const String& hex, Stream& console) {
   if (linkEnabled_) {
     radio_.write(bytes, n);
     radio_.flush();
+    lastTxAt_ = millis();
   } else {
     console.println("[G106 RAW TX] link disabled; bytes not written to radio");
   }
@@ -306,8 +572,11 @@ void G106Controller::printState(Stream& console) const {
   console.print("connected: ");
   console.println(connected_ ? "YES" : "NO");
 
-  console.print("sync: ");
-  console.println(linkEnabled_ ? "AUTO frequency/mode" : "OFF");
+  console.print("sync: frequency ");
+  console.print(FREQUENCY_POLL_INTERVAL_MS);
+  console.print("ms / mode ");
+  console.print(MODE_POLL_INTERVAL_MS);
+  console.println("ms");
 
   console.print("frequency: ");
   if (haveFrequency_) {
@@ -319,11 +588,19 @@ void G106Controller::printState(Stream& console) const {
 
   console.print("mode: ");
   console.println(haveMode_ ? modeLabel(mode_) : "unconfirmed");
+
+  console.print("AF gain: ");
+  if (haveAfGain_) { console.print(afGain_); console.println('%'); }
+  else console.println("unconfirmed");
+
+  console.print("RX front end: ");
+  if (hasFrontEnd()) console.println(rxFrontEndLabel(frontEnd()));
+  else console.println("unconfirmed");
 }
 
 void G106Controller::printHelp(Stream& console) const {
   console.println();
-  console.println("NBD106 G106 diagnostic console");
+  console.println("NBD106 G106 console");
   console.println("  g106 help");
   console.println("  g106 state");
   console.println("  g106 link on|off");
@@ -332,6 +609,10 @@ void G106Controller::printHelp(Stream& console) const {
   console.println("  g106 setfreq <Hz>");
   console.println("  g106 getmode");
   console.println("  g106 setmode lsb|lsb-d|usb|usb-d|am|cw");
+  console.println("  g106 getaf");
+  console.println("  g106 setaf <0-100>");
+  console.println("  g106 getfe");
+  console.println("  g106 setfe att|none|pre");
   console.println("  g106 sync");
   console.println("  g106 rxhex <FE FE ... FD>");
   console.println("  g106 txhex <FE FE ... FD>");
@@ -342,12 +623,7 @@ void G106Controller::processConsoleLine(String line, Stream& console) {
   line.trim();
   if (line.length() == 0) return;
 
-  if (
-    line == "?" ||
-    line == "help" ||
-    line == "g106" ||
-    line == "g106 help"
-  ) {
+  if (line == "?" || line == "help" || line == "g106" || line == "g106 help") {
     printHelp(console);
     return;
   }
@@ -373,21 +649,51 @@ void G106Controller::processConsoleLine(String line, Stream& console) {
   if (args.startsWith("setfreq ")) {
     String value = args.substring(8);
     value.trim();
-
-    const uint32_t hz =
-      static_cast<uint32_t>(strtoul(value.c_str(), nullptr, 10));
-
+    const uint32_t hz = static_cast<uint32_t>(strtoul(value.c_str(), nullptr, 10));
     if (hz == 0) {
       console.println("[G106] invalid frequency");
       return;
     }
-
     setFrequency(hz);
     return;
   }
 
   if (args == "getmode") {
     requestMode();
+    return;
+  }
+
+  if (args == "getaf") {
+    requestAfGain();
+    return;
+  }
+
+  if (args.startsWith("setaf ")) {
+    const int value = args.substring(6).toInt();
+    if (value < 0 || value > 100) {
+      console.println("[G106] AF gain must be 0-100");
+      return;
+    }
+    setAfGain(static_cast<uint8_t>(value));
+    return;
+  }
+
+  if (args == "getfe") {
+    requestFrontEnd();
+    return;
+  }
+
+  if (args.startsWith("setfe ")) {
+    String value = args.substring(6);
+    value.trim();
+    value.toLowerCase();
+    if (value == "att") setFrontEnd(RxFrontEnd::ATT);
+    else if (value == "none" || value == "off") setFrontEnd(RxFrontEnd::NONE);
+    else if (value == "pre") setFrontEnd(RxFrontEnd::PRE);
+    else {
+      console.println("[G106] RX front end must be att|none|pre");
+      return;
+    }
     return;
   }
 
@@ -403,12 +709,10 @@ void G106Controller::processConsoleLine(String line, Stream& console) {
   if (args.startsWith("setmode ")) {
     G106Mode mode;
     String value = args.substring(8);
-
     if (!parseModeName(value, mode)) {
       console.println("[G106] invalid mode");
       return;
     }
-
     setMode(mode);
     return;
   }
@@ -418,11 +722,9 @@ void G106Controller::processConsoleLine(String line, Stream& console) {
     value.trim();
     value.toLowerCase();
 
-    if (value == "on") {
-      setLinkEnabled(true);
-    } else if (value == "off") {
-      setLinkEnabled(false);
-    } else {
+    if (value == "on") setLinkEnabled(true);
+    else if (value == "off") setLinkEnabled(false);
+    else {
       console.println("[G106] use: g106 link on|off");
       return;
     }
@@ -437,11 +739,9 @@ void G106Controller::processConsoleLine(String line, Stream& console) {
     value.trim();
     value.toLowerCase();
 
-    if (value == "on") {
-      setCatLog(true);
-    } else if (value == "off") {
-      setCatLog(false);
-    } else {
+    if (value == "on") setCatLog(true);
+    else if (value == "off") setCatLog(false);
+    else {
       console.println("[G106] use: g106 catlog on|off");
       return;
     }
@@ -468,7 +768,6 @@ void G106Controller::consoleTick(Stream& console) {
   while (console.available()) {
     const char c = static_cast<char>(console.read());
 
-    // Process either CR or LF. Empty lines are ignored, so CRLF is safe.
     if (c == '\r' || c == '\n') {
       if (consoleLine_.length()) {
         String line = consoleLine_;
@@ -479,15 +778,11 @@ void G106Controller::consoleTick(Stream& console) {
     }
 
     if (c == 8 || c == 127) {
-      if (consoleLine_.length()) {
-        consoleLine_.remove(consoleLine_.length() - 1);
-      }
+      if (consoleLine_.length()) consoleLine_.remove(consoleLine_.length() - 1);
       continue;
     }
 
-    if (consoleLine_.length() < 180) {
-      consoleLine_ += c;
-    }
+    if (consoleLine_.length() < 180) consoleLine_ += c;
   }
 }
 

@@ -9,17 +9,43 @@ GENERATE QUERY FRAMES
 ---------------------
 g106 getfreq
 g106 getmode
+g106 getaf
+g106 getfe
 
 GENERATE SET FRAMES
 -------------------
 g106 setfreq 14074000
 g106 setmode usb-d
+g106 setaf 50
+g106 setfe pre
+g106 setfe none
+g106 setfe att
 
 Expected selected-VFO frequency query:
 FE FE 70 E0 25 00 FD
 
 Expected selected-VFO mode/data query:
 FE FE 70 E0 26 00 FD
+
+Expected AF gain query:
+FE FE 70 E0 14 01 FD
+
+Expected ATT state query:
+FE FE 70 E0 11 FD
+
+Expected PRE state query:
+FE FE 70 E0 16 02 FD
+
+Expected AF gain 50% set (raw 128 / BCD 01 28):
+FE FE 70 E0 14 01 01 28 FD
+
+Expected PRE on/off frames:
+FE FE 70 E0 16 02 01 FD
+FE FE 70 E0 16 02 00 FD
+
+ATT is a documented toggle, so the controller reads ATT first and sends:
+FE FE 70 E0 11 00 FD
+only when the requested ATT/NONE/PRE state requires a change.
 
 FAKE G106 REPLIES
 -----------------
@@ -35,16 +61,26 @@ g106 rxhex FE FE E0 70 25 00 00 40 07 07 00 FD
 LSB:
 g106 rxhex FE FE E0 70 26 00 00 00 01 FD
 
+AF gain 50%:
+g106 rxhex FE FE E0 70 14 01 01 28 FD
+
+ATT off / on:
+g106 rxhex FE FE E0 70 11 00 FD
+g106 rxhex FE FE E0 70 11 12 FD
+
+PRE off / on:
+g106 rxhex FE FE E0 70 16 02 00 FD
+g106 rxhex FE FE E0 70 16 02 01 FD
+
 REAL RADIO
 ----------
 Actual radio writes remain disabled until:
 g106 link on
 
-Disable them again with:
-g106 link off
-
-# v018 hardware-link synchronization
-g106 link on
+Request all live state now:
 g106 sync
+g106 getfe
 g106 state
+
+Disable radio writes again with:
 g106 link off
