@@ -10,7 +10,7 @@
 - [x] Public UI and browser branding updated
 - [x] New-device hostname prefix updated to `mempuck-`
 - [x] Legacy data paths retained for compatibility
-- [x] MIT License included
+- [x] PolyForm Noncommercial License 1.0.0 included
 - [x] Release documentation and logo included
 
 ## Final build verification

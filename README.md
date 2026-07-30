@@ -74,4 +74,4 @@ Before upgrading or making extensive memory edits, export the database through t
 
 ## License and independence
 
-MemPuck is released under the MIT License. Xiegu product names are used only to describe compatibility. MemPuck is an independent project and is not affiliated with or endorsed by Xiegu.
+MemPuck is released under the PolyForm Noncommercial License 1.0.0. Xiegu product names are used only to describe compatibility. MemPuck is an independent project and is not affiliated with or endorsed by Xiegu.
