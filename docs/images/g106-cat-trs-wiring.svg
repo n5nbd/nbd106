@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+  <title id="title">Xiegu G106 CAT cable wiring</title>
+  <desc id="desc">Detailed 3.5 millimeter TRS wiring from Xiegu G106 COM jack to XIAO ESP32-S3 D6, D7 and ground.</desc>
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .box { fill: #f7f7f7; stroke: #222; stroke-width: 2; }
+      .subbox { fill: #ffffff; stroke: #555; stroke-width: 1.5; }
+      .title { font: 700 26px sans-serif; fill: #111; }
+      .subtitle { font: 600 18px sans-serif; fill: #222; }
+      .label { font: 16px monospace; fill: #111; }
+      .small { font: 14px sans-serif; fill: #333; }
+      .tiny { font: 12px sans-serif; fill: #444; }
+      .wire { fill: none; stroke: #333; stroke-width: 3; }
+      .wire2 { fill: none; stroke: #555; stroke-width: 2; }
+      .sig { fill: none; stroke: #1f5f99; stroke-width: 3; }
+      .pwr { fill: none; stroke: #9c2f2f; stroke-width: 3; }
+      .gnd { fill: none; stroke: #555; stroke-width: 3; }
+      .arrow { marker-end: url(#arrow); }
+      .note { fill: #fff9dd; stroke: #a88a17; stroke-width: 1.5; }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L9,3 z" fill="#1f5f99"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="0" y="0" width="1200" height="760"/>
+
+  <text class="title" x="600" y="50" text-anchor="middle">G106 CAT Cable — TRS Wiring Detail</text>
+  <text class="small" x="600" y="78" text-anchor="middle">Wire by plug contact/function, not by conductor color</text>
+
+  <!-- TRS plug stylized -->
+  <text class="subtitle" x="230" y="140" text-anchor="middle">3.5 mm TRS plug</text>
+  <rect x="80" y="205" width="190" height="70" rx="30" ry="30" fill="#ddd" stroke="#222" stroke-width="2"/>
+  <rect x="270" y="192" width="105" height="96" rx="12" ry="12" fill="#bbb" stroke="#222" stroke-width="2"/>
+  <rect x="375" y="192" width="105" height="96" rx="12" ry="12" fill="#ddd" stroke="#222" stroke-width="2"/>
+  <rect x="480" y="192" width="105" height="96" rx="12" ry="12" fill="#bbb" stroke="#222" stroke-width="2"/>
+
+  <text class="label" x="322" y="335" text-anchor="middle">TIP</text>
+  <text class="label" x="427" y="335" text-anchor="middle">RING</text>
+  <text class="label" x="532" y="335" text-anchor="middle">SLEEVE</text>
+
+  <!-- XIAO -->
+  <rect class="box" x="790" y="160" rx="18" ry="18" width="300" height="260"/>
+  <text class="subtitle" x="940" y="205" text-anchor="middle">XIAO ESP32-S3</text>
+  <text class="label" x="835" y="270">D6  CAT TX</text>
+  <text class="label" x="835" y="320">D7  CAT RX</text>
+  <text class="label" x="835" y="370">GND common</text>
+
+  <!-- Wires -->
+  <path class="sig arrow" d="M790 270 C710 270 690 285 590 285 L322 285"/>
+  <text class="small" x="675" y="248" text-anchor="middle">XIAO TX → G106</text>
+
+  <path class="sig arrow" d="M427 285 H620 C690 285 710 320 790 320"/>
+  <text class="small" x="675" y="346" text-anchor="middle">G106 → XIAO RX</text>
+
+  <path class="gnd" d="M532 285 H650 C720 285 720 370 790 370"/>
+
+  <!-- Prototype colors note -->
+  <rect class="note" x="120" y="475" rx="12" ry="12" width="960" height="180"/>
+  <text class="subtitle" x="600" y="515" text-anchor="middle">Proven prototype cable</text>
+  <text class="label" x="250" y="560">White conductor → TIP  → D6</text>
+  <text class="label" x="250" y="600">Red conductor   → RING → D7</text>
+  <text class="label" x="250" y="640">Sleeve/shield   → GND</text>
+  <text class="small" x="825" y="565" text-anchor="middle">These colors are NOT a standard.</text>
+  <text class="small" x="825" y="600" text-anchor="middle">Continuity-test every unfamiliar cable.</text>
+  <text class="small" x="825" y="635" text-anchor="middle">Firmware: CI-V 0x70 · 19200 baud · 8N1</text>
+</svg>

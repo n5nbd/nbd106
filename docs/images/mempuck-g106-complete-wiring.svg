@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="940" viewBox="0 0 1400 940" role="img" aria-labelledby="title desc">
+  <title id="title">MemPuck G106 complete wiring overview</title>
+  <desc id="desc">Seeed XIAO ESP32-S3 connections to a 3.3 volt SPI microSD reader, Xiegu G106 CAT cable, Wi-Fi antenna and USB-C power/service.</desc>
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .box { fill: #f7f7f7; stroke: #222; stroke-width: 2; }
+      .subbox { fill: #ffffff; stroke: #555; stroke-width: 1.5; }
+      .title { font: 700 26px sans-serif; fill: #111; }
+      .subtitle { font: 600 18px sans-serif; fill: #222; }
+      .label { font: 16px monospace; fill: #111; }
+      .small { font: 14px sans-serif; fill: #333; }
+      .tiny { font: 12px sans-serif; fill: #444; }
+      .wire { fill: none; stroke: #333; stroke-width: 3; }
+      .wire2 { fill: none; stroke: #555; stroke-width: 2; }
+      .sig { fill: none; stroke: #1f5f99; stroke-width: 3; }
+      .pwr { fill: none; stroke: #9c2f2f; stroke-width: 3; }
+      .gnd { fill: none; stroke: #555; stroke-width: 3; }
+      .arrow { marker-end: url(#arrow); }
+      .note { fill: #fff9dd; stroke: #a88a17; stroke-width: 1.5; }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L9,3 z" fill="#1f5f99"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="0" y="0" width="1400" height="940"/>
+
+  <text class="title" x="700" y="48" text-anchor="middle">MemPuck G106 — Complete Wiring Overview</text>
+  <text class="small" x="700" y="76" text-anchor="middle">Proven XIAO ESP32-S3 + Xiegu G106 + 3.3 V SPI microSD configuration</text>
+
+  <!-- XIAO -->
+  <rect class="box" x="520" y="170" rx="18" ry="18" width="360" height="560"/>
+  <text class="subtitle" x="700" y="210" text-anchor="middle">Seeed XIAO ESP32-S3</text>
+  <text class="small" x="700" y="238" text-anchor="middle">MemPuck controller</text>
+
+  <!-- Left-side XIAO pins -->
+  <text class="label" x="545" y="305">D3  — SD CS</text>
+  <text class="label" x="545" y="350">D6  — CAT TX</text>
+  <text class="label" x="545" y="395">D7  — CAT RX</text>
+  <text class="label" x="545" y="440">D8  — SD SCK</text>
+  <text class="label" x="545" y="485">D9  — SD MISO</text>
+  <text class="label" x="545" y="530">D10 — SD MOSI</text>
+  <text class="label" x="545" y="575">3V3 — SD VCC</text>
+  <text class="label" x="545" y="620">GND — common</text>
+
+  <!-- XIAO USB / antenna -->
+  <rect class="subbox" x="595" y="655" rx="10" ry="10" width="210" height="48"/>
+  <text class="label" x="700" y="686" text-anchor="middle">USB-C POWER/SERVICE</text>
+
+  <rect class="subbox" x="620" y="110" rx="10" ry="10" width="160" height="42"/>
+  <text class="label" x="700" y="138" text-anchor="middle">U.FL 2.4 GHz</text>
+
+  <!-- Antenna -->
+  <rect class="box" x="990" y="92" rx="14" ry="14" width="300" height="120"/>
+  <text class="subtitle" x="1140" y="132" text-anchor="middle">2.4 GHz Wi-Fi antenna</text>
+  <text class="small" x="1140" y="163" text-anchor="middle">Required for normal range</text>
+  <path class="wire" d="M780 131 H990"/>
+
+  <!-- G106 -->
+  <rect class="box" x="80" y="245" rx="18" ry="18" width="330" height="250"/>
+  <text class="subtitle" x="245" y="285" text-anchor="middle">Xiegu G106 — COM jack</text>
+  <text class="small" x="245" y="313" text-anchor="middle">3.5 mm TRS / CAT · 19200 8N1</text>
+  <text class="label" x="115" y="365">TIP    → XIAO D6</text>
+  <text class="label" x="115" y="410">RING   → XIAO D7</text>
+  <text class="label" x="115" y="455">SLEEVE → XIAO GND</text>
+
+  <!-- CAT wires -->
+  <path class="sig arrow" d="M520 350 C470 350 465 365 410 365"/>
+  <text class="tiny" x="452" y="340" text-anchor="middle">TX to radio</text>
+
+  <path class="sig arrow" d="M410 410 C470 410 465 395 520 395"/>
+  <text class="tiny" x="457" y="435" text-anchor="middle">RX from radio</text>
+
+  <path class="gnd" d="M410 455 C475 455 475 620 520 620"/>
+
+  <!-- SD reader -->
+  <rect class="box" x="990" y="315" rx="18" ry="18" width="330" height="360"/>
+  <text class="subtitle" x="1155" y="355" text-anchor="middle">3.3 V SPI microSD reader</text>
+  <text class="small" x="1155" y="384" text-anchor="middle">6-pin SPI module</text>
+  <text class="label" x="1030" y="440">CS   ← D3</text>
+  <text class="label" x="1030" y="485">SCK  ← D8</text>
+  <text class="label" x="1030" y="530">MISO → D9</text>
+  <text class="label" x="1030" y="575">MOSI ← D10</text>
+  <text class="label" x="1030" y="620">VCC  ← 3V3</text>
+  <text class="label" x="1030" y="655">GND  ← GND</text>
+
+  <!-- SD wires -->
+  <path class="wire2" d="M880 305 H935 V440 H990"/>
+  <path class="wire2" d="M880 440 H945 V485 H990"/>
+  <path class="wire2" d="M880 485 H955 V530 H990"/>
+  <path class="wire2" d="M880 530 H965 V575 H990"/>
+  <path class="pwr" d="M880 575 H975 V620 H990"/>
+  <path class="gnd" d="M880 620 H985 V655 H990"/>
+
+  <!-- Notes -->
+  <rect class="note" x="110" y="770" rx="12" ry="12" width="1180" height="105"/>
+  <text class="subtitle" x="700" y="805" text-anchor="middle">Important</text>
+  <text class="small" x="700" y="835" text-anchor="middle">Verify CAT TIP/RING/SLEEVE by continuity. Do not trust cable wire colors.</text>
+  <text class="small" x="700" y="861" text-anchor="middle">Use a 3.3 V SPI microSD reader. Install the XIAO's 2.4 GHz antenna before normal Wi-Fi use.</text>
+</svg>
