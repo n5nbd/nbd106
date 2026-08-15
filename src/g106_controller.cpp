@@ -252,6 +252,13 @@ void G106Controller::requestFrequency() {
 }
 
 void G106Controller::setFrequency(uint32_t hz) {
+  if (!frequencySupported(hz)) {
+    Serial.printf("[G106 TX] rejected out-of-range frequency %lu Hz (HF range %lu-%lu Hz)\n",
+                  static_cast<unsigned long>(hz),
+                  static_cast<unsigned long>(HF_RX_MIN_HZ),
+                  static_cast<unsigned long>(HF_RX_MAX_HZ));
+    return;
+  }
   if (!linkEnabled_) {
     if (catLog_) Serial.println("[G106 TX] link disabled; frequency write dropped");
     return;

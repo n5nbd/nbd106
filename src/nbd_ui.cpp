@@ -154,14 +154,32 @@ void NbdUi::begin() {
   {
     Preferences prefs;
     if (prefs.begin("nbd-ui", true)) {
-      scanDwellSeconds_ = prefs.getUChar("scan_dwell", 2);
+      if (prefs.isKey("scan_dwell_ms")) {
+        scanDwellMs_ = prefs.getUShort("scan_dwell_ms", 2000);
+      } else {
+        // Migrate the original whole-second setting without changing its default.
+        scanDwellMs_ = static_cast<uint16_t>(prefs.getUChar("scan_dwell", 2)) * 1000U;
+      }
       prefs.end();
     }
-    if (scanDwellSeconds_ != 1 && scanDwellSeconds_ != 2 &&
-        scanDwellSeconds_ != 5 && scanDwellSeconds_ != 10) {
-      scanDwellSeconds_ = 2;
+    bool migratedFastDwell = false;
+    if (scanDwellMs_ == 100) {
+      scanDwellMs_ = 250;
+      migratedFastDwell = true;
     }
-    Serial.printf("[scan] dwell=%us\n", scanDwellSeconds_);
+    if (scanDwellMs_ != 250 && scanDwellMs_ != 500 && scanDwellMs_ != 1000 &&
+        scanDwellMs_ != 2000 && scanDwellMs_ != 5000 && scanDwellMs_ != 10000) {
+      scanDwellMs_ = 2000;
+    }
+    if (migratedFastDwell) {
+      Preferences writePrefs;
+      if (writePrefs.begin("nbd-ui", false)) {
+        writePrefs.putUShort("scan_dwell_ms", scanDwellMs_);
+        writePrefs.end();
+      }
+      Serial.println("[scan] migrated unsupported 100ms dwell to 250ms");
+    }
+    Serial.printf("[scan] dwell=%ums\n", static_cast<unsigned>(scanDwellMs_));
   }
 
   {
@@ -198,6 +216,7 @@ void NbdUi::begin() {
     }
   }
 
+#if !defined(NBD_HEADLESS_S3)
   // Four-second product splash: same content as About, minus its header row.
   drawBootSplash();
   delay(4000);
@@ -212,6 +231,9 @@ void NbdUi::begin() {
                 touchCal_.swapAxes, touchCal_.invertX, touchCal_.invertY,
                 touchCal_.rawXMin, touchCal_.rawXMax,
                 touchCal_.rawYMin, touchCal_.rawYMax);
+#else
+  Serial.println("[ui] headless target: TFT/touch startup skipped");
+#endif
 
   memoryStore_.begin();
   rebuildKnownTags();
@@ -264,17 +286,79 @@ void NbdUi::tick() {
   bool contextChanged = false;
   bool connectionChanged = false;
 
+  // Commanded state is authoritative only for a finite confirmation window.
+  // Expire guards independently of CAT revision changes so a rejected or lost
+  // command can never leave the browser state pinned to an impossible target.
+  const uint32_t reconcileNow = millis();
+  if (rigFrequencyGuardActive_ &&
+      static_cast<int32_t>(reconcileNow - rigFrequencyGuardUntil_) >= 0) {
+    rigFrequencyGuardActive_ = false;
+    if (g106_.hasFrequency() && g106_.frequencyHz() != state_.frequencyHz) {
+      const uint32_t actual = g106_.frequencyHz();
+      Serial.printf("[rig] frequency reconcile timeout; actual=%lu Hz target=%lu Hz\n",
+                    static_cast<unsigned long>(actual),
+                    static_cast<unsigned long>(rigFrequencyTargetHz_));
+      setDisplayedFrequency(actual, false);
+      frequencyChanged = true;
+    }
+  }
+  if (rigModeGuardActive_ &&
+      static_cast<int32_t>(reconcileNow - rigModeGuardUntil_) >= 0) {
+    rigModeGuardActive_ = false;
+    if (g106_.hasMode() && g106_.mode() != state_.mode) {
+      const G106Mode actual = g106_.mode();
+      Serial.printf("[rig] mode reconcile timeout; actual=%s target=%s\n",
+                    modeLabel(actual), modeLabel(rigModeTarget_));
+      setDisplayedMode(actual, false);
+      modeChanged = true;
+    }
+  }
+
   const uint32_t frequencyRevision = g106_.frequencyRevision();
   if (frequencyRevision != g106FrequencyRevisionSeen_) {
     g106FrequencyRevisionSeen_ = frequencyRevision;
     if (g106_.hasFrequency()) {
       const uint32_t incoming = g106_.frequencyHz();
+      const uint32_t now = millis();
+
+      if (rigFrequencyGuardActive_ &&
+          static_cast<int32_t>(rigFrequencyGuardUntil_ - now) <= 0) {
+        rigFrequencyGuardActive_ = false;
+      }
+
+      const bool laggingRigCommand =
+        rigFrequencyGuardActive_ && incoming != rigFrequencyTargetHz_;
+
       const bool hadListContext =
         state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
-      const bool operatorEdit = hadListContext && incoming != state_.frequencyHz;
-      setDisplayedFrequency(incoming, operatorEdit);
-      frequencyChanged = true;
-      contextChanged = contextChanged || operatorEdit;
+      const bool recallGuardActive =
+        hadListContext && static_cast<int32_t>(workingRecallGuardUntil_ - now) > 0;
+      const bool laggingRecall = recallGuardActive && incoming != state_.frequencyHz;
+
+      if (laggingRigCommand) {
+        // The web/RIG command has already made the requested frequency the
+        // authoritative application state.  Do not publish an older CAT poll
+        // reply and make the client visibly bounce backward while the G106
+        // catches up.
+        Serial.printf("[rig] ignoring lagging frequency readback %lu Hz; target=%lu Hz\n",
+                      static_cast<unsigned long>(incoming),
+                      static_cast<unsigned long>(rigFrequencyTargetHz_));
+      } else if (laggingRecall) {
+        // A fast memory/source scan can issue the next CAT tune before an older
+        // frequency poll reply arrives.  That stale reply is not an operator
+        // edit and must not throw us back into the underlying VFO context.
+        Serial.printf("[scan] ignoring lagging frequency readback %lu Hz; target=%lu Hz\n",
+                      static_cast<unsigned long>(incoming),
+                      static_cast<unsigned long>(state_.frequencyHz));
+      } else {
+        if (rigFrequencyGuardActive_ && incoming == rigFrequencyTargetHz_) {
+          rigFrequencyGuardActive_ = false;
+        }
+        const bool operatorEdit = hadListContext && incoming != state_.frequencyHz;
+        setDisplayedFrequency(incoming, operatorEdit);
+        frequencyChanged = true;
+        contextChanged = contextChanged || operatorEdit;
+      }
     }
   }
 
@@ -283,12 +367,37 @@ void NbdUi::tick() {
     g106ModeRevisionSeen_ = modeRevision;
     if (g106_.hasMode()) {
       const G106Mode incoming = g106_.mode();
+      const uint32_t now = millis();
+
+      if (rigModeGuardActive_ &&
+          static_cast<int32_t>(rigModeGuardUntil_ - now) <= 0) {
+        rigModeGuardActive_ = false;
+      }
+
+      const bool laggingRigCommand =
+        rigModeGuardActive_ && incoming != rigModeTarget_;
+
       const bool hadListContext =
         state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
-      const bool operatorEdit = hadListContext && incoming != state_.mode;
-      setDisplayedMode(incoming, operatorEdit);
-      modeChanged = true;
-      contextChanged = contextChanged || operatorEdit;
+      const bool recallGuardActive =
+        hadListContext && static_cast<int32_t>(workingRecallGuardUntil_ - now) > 0;
+      const bool laggingRecall = recallGuardActive && incoming != state_.mode;
+
+      if (laggingRigCommand) {
+        Serial.printf("[rig] ignoring lagging mode readback %s; target=%s\n",
+                      modeLabel(incoming), modeLabel(rigModeTarget_));
+      } else if (laggingRecall) {
+        Serial.printf("[scan] ignoring lagging mode readback %s; target=%s\n",
+                      modeLabel(incoming), modeLabel(state_.mode));
+      } else {
+        if (rigModeGuardActive_ && incoming == rigModeTarget_) {
+          rigModeGuardActive_ = false;
+        }
+        const bool operatorEdit = hadListContext && incoming != state_.mode;
+        setDisplayedMode(incoming, operatorEdit);
+        modeChanged = true;
+        contextChanged = contextChanged || operatorEdit;
+      }
     }
   }
 
@@ -338,9 +447,22 @@ void NbdUi::tick() {
   }
 
   if (scanActive_ && millis() >= scanNextAt_) {
-    stepWorkingMemory(scanDirection_);
-    scanNextAt_ = millis() + static_cast<uint32_t>(scanDwellSeconds_) * 1000UL;
+    // At very short dwell values the controller's intentional write
+    // coalescing can otherwise replace a memory's unsent frequency/mode with
+    // the next memory.  Do not advance the scan until the current tune has
+    // actually drained from the CAT write queue.
+    if (!g106_.tuneWritePending()) {
+      if (!stepWorkingMemoryForScan(scanDirection_)) {
+        stopScan();
+      } else {
+        scanNextAt_ = millis() + static_cast<uint32_t>(scanDwellMs_);
+      }
+    }
   }
+
+#if defined(NBD_HEADLESS_S3)
+  return;
+#endif
 
   pollTouch();
 
@@ -1164,27 +1286,38 @@ void NbdUi::webSetAudio(int volume, bool muted, RxFrontEnd frontEnd) {
   if (screen_ == Screen::Audio || screen_ == Screen::Settings) draw();
 }
 
-void NbdUi::webSetScanDwellSeconds(uint8_t seconds) {
-  setScanDwellSeconds(seconds, true);
+void NbdUi::webSetScanDwellSeconds(float seconds) {
+  const uint16_t milliseconds = static_cast<uint16_t>(seconds * 1000.0f + 0.5f);
+  setScanDwellMilliseconds(milliseconds, true);
   if (screen_ == Screen::ScanDwell || screen_ == Screen::Settings) draw();
 }
 
 void NbdUi::setScanDwellSeconds(uint8_t seconds, bool persist) {
-  if (seconds != 1 && seconds != 2 && seconds != 5 && seconds != 10) return;
-  scanDwellSeconds_ = seconds;
+  setScanDwellMilliseconds(static_cast<uint16_t>(seconds) * 1000U, persist);
+}
+
+void NbdUi::setScanDwellMilliseconds(uint16_t milliseconds, bool persist) {
+  if (milliseconds != 250 && milliseconds != 500 && milliseconds != 1000 &&
+      milliseconds != 2000 && milliseconds != 5000 && milliseconds != 10000) return;
+  scanDwellMs_ = milliseconds;
 
   if (persist) {
     Preferences prefs;
     if (prefs.begin("nbd-ui", false)) {
-      prefs.putUChar("scan_dwell", scanDwellSeconds_);
+      prefs.putUShort("scan_dwell_ms", scanDwellMs_);
       prefs.end();
     }
   }
 
-  Serial.printf("[scan] dwell=%us\n", scanDwellSeconds_);
+  Serial.printf("[scan] dwell=%ums\n", static_cast<unsigned>(scanDwellMs_));
 }
 
 void NbdUi::applyBrightness() {
+#if defined(NBD_HEADLESS_S3)
+  Serial.printf("[display] headless brightness setting=%u%% (no physical display)\n",
+                brightnessPercent_);
+  return;
+#else
   static bool pwmReady = false;
   if (!pwmReady) {
     // Arduino-ESP32 3.x merged ledcSetup() and ledcAttachPin() into ledcAttach().
@@ -1195,6 +1328,7 @@ void NbdUi::applyBrightness() {
   ledcWrite(board::TFT_BACKLIGHT, duty);
   Serial.printf("[display] brightness=%u%% duty=%lu\n",
                 brightnessPercent_, static_cast<unsigned long>(duty));
+#endif
 }
 
 void NbdUi::setBrightness(uint8_t percent, bool persist) {
@@ -1283,6 +1417,13 @@ void NbdUi::restoreActiveVfo() {
   activePotaIndex_ = -1;
   activeSotaIndex_ = -1;
 
+  rigFrequencyTargetHz_ = state_.frequencyHz;
+  rigFrequencyGuardUntil_ = millis() + RIG_FREQUENCY_GUARD_MS;
+  rigFrequencyGuardActive_ = true;
+  rigModeTarget_ = state_.mode;
+  rigModeGuardUntil_ = millis() + RIG_MODE_GUARD_MS;
+  rigModeGuardActive_ = true;
+
   g106_.setFrequency(state_.frequencyHz);
   g106_.setMode(state_.mode);
 }
@@ -1331,6 +1472,7 @@ void NbdUi::loadMemory(int index) {
   activeSotaIndex_ = -1;
   state_.memoryCursor = index;
   pendingMemory_ = -1;
+  workingRecallGuardUntil_ = millis() + WORKING_RECALL_GUARD_MS;
 
   g106_.setFrequency(m.frequencyHz);
   g106_.setMode(m.mode);
@@ -1390,6 +1532,7 @@ bool NbdUi::memoryHasTag(const Memory& memory, const String& wanted) const {
 }
 
 bool NbdUi::memoryMatchesFilters(const Memory& memory) const {
+  if (favoriteOnly_ && !memory.favorite) return false;
   if (activeTags_.empty()) return true;
 
   if (tagFilterOr_) {
@@ -1580,14 +1723,18 @@ void NbdUi::startScan(int direction) {
   }
 
   scanDirection_ = direction > 0 ? 1 : -1;
+  if (!stepWorkingMemoryForScan(scanDirection_)) {
+    scanDirection_ = 0;
+    Serial.println("[scan] START ignored: no scan-eligible entries");
+    return;
+  }
   scanActive_ = true;
-  stepWorkingMemory(scanDirection_);
-  scanNextAt_ = millis() + static_cast<uint32_t>(scanDwellSeconds_) * 1000UL;
+  scanNextAt_ = millis() + static_cast<uint32_t>(scanDwellMs_);
 
   Serial.printf("[scan] START %s source=%s dwell=%lums\n",
                 scanDirection_ > 0 ? "NEXT" : "PREV",
                 workingSourceName().c_str(),
-                static_cast<unsigned long>(scanDwellSeconds_) * 1000UL);
+                static_cast<unsigned long>(scanDwellMs_));
 
   if (screen_ == Screen::Operate) drawOperateSourceStatus();
 }
@@ -1616,6 +1763,32 @@ void NbdUi::stepWorkingMemory(int direction) {
   const int count = static_cast<int>(workingMemories_.size());
   pos = (pos + direction + count) % count;
   loadMemory(workingMemories_[pos]);
+}
+
+bool NbdUi::stepWorkingMemoryForScan(int direction) {
+  if (workingSource_ == WorkingSource::Pota) {
+    stepPotaSpot(direction);
+    return true;
+  }
+  if (workingSource_ == WorkingSource::Sota) {
+    stepSotaSpot(direction);
+    return true;
+  }
+  if (workingOverflow_ || workingMemories_.empty()) return false;
+
+  int pos = workingPositionForDbIndex(state_.activeMemory >= 0 ? state_.activeMemory : state_.memoryCursor);
+  if (pos < 0) pos = direction > 0 ? -1 : 0;
+  const int count = static_cast<int>(workingMemories_.size());
+  for (int checked = 0; checked < count; ++checked) {
+    pos = (pos + direction + count) % count;
+    const int dbIndex = workingMemories_[pos];
+    if (dbIndex < 0) continue;
+    const Memory* memory = memoryStore_.get(static_cast<size_t>(dbIndex));
+    if (!memory || memory->skip) continue;
+    loadMemory(dbIndex);
+    return true;
+  }
+  return false;
 }
 
 void NbdUi::openMemoryEditorForCurrent() {
@@ -1719,6 +1892,9 @@ void NbdUi::cycleEditMode() {
 }
 
 void NbdUi::draw() {
+#if defined(NBD_HEADLESS_S3)
+  return;
+#else
   switch (screen_) {
     case Screen::Operate:      drawOperate(); break;
     case Screen::Frequency:    drawFrequency(); break;
@@ -1746,6 +1922,7 @@ void NbdUi::draw() {
     case Screen::TouchCalibration: drawTouchCalibration(); break;
   }
   if (noticeModalVisible_) drawNoticeModal();
+#endif
 }
 
 void NbdUi::clear() {
@@ -2208,6 +2385,12 @@ void NbdUi::drawOperateIdentityAndNav() {
 }
 
 void NbdUi::refreshOperateDynamic(bool frequency, bool mode, bool context) {
+#if defined(NBD_HEADLESS_S3)
+  (void)frequency;
+  (void)mode;
+  (void)context;
+  return;
+#else
   if (screen_ != Screen::Operate) return;
   if (context) {
     drawOperateSourceStatus();
@@ -2215,6 +2398,7 @@ void NbdUi::refreshOperateDynamic(bool frequency, bool mode, bool context) {
   }
   if (frequency) drawOperateFrequency(false);
   if (mode) drawOperateMode(false);
+#endif
 }
 
 void NbdUi::drawOperate() {
@@ -2532,10 +2716,14 @@ void NbdUi::beginWiFi() {
     }
   }
 
-  const uint64_t chip = ESP.getEfuseMac();
   char defaultHost[32];
+#if defined(NBD_HEADLESS_S3)
+  strlcpy(defaultHost, "mempuck", sizeof(defaultHost));
+#else
+  const uint64_t chip = ESP.getEfuseMac();
   snprintf(defaultHost, sizeof(defaultHost), "mempuck-%06lx",
            static_cast<unsigned long>(chip & 0xFFFFFFULL));
+#endif
   Preferences hostPrefs;
   if (hostPrefs.begin("nbd-wifi", true)) {
     wifiHostName_ = sanitizeHostName(hostPrefs.getString("host", defaultHost));
@@ -3125,6 +3313,7 @@ void NbdUi::loadPotaSpot(int index) {
   state_.activeMemory = -1;
   state_.frequencyHz = p.frequencyHz;
   state_.mode = p.mode;
+  workingRecallGuardUntil_ = millis() + WORKING_RECALL_GUARD_MS;
   g106_.setFrequency(state_.frequencyHz);
   g106_.setMode(state_.mode);
   Serial.printf("[pota] LOAD %d: %s %s %lu Hz %s tags=\"%s\"\n",
@@ -3161,6 +3350,7 @@ void NbdUi::loadSotaSpot(int index) {
   state_.activeMemory = -1;
   state_.frequencyHz = p.frequencyHz;
   state_.mode = p.mode;
+  workingRecallGuardUntil_ = millis() + WORKING_RECALL_GUARD_MS;
   g106_.setFrequency(state_.frequencyHz);
   g106_.setMode(state_.mode);
   Serial.printf("[sota] LOAD %d: %s %s %lu Hz %s tags=\"%s\"\n",
@@ -3289,12 +3479,15 @@ void NbdUi::drawScanDwell() {
   text("SECONDS PER LIST ITEM", W / 2, 72,
        theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
 
-  button(Rect{8, 102, 52, 48}, "1", scanDwellSeconds_ == 1);
-  button(Rect{66, 102, 52, 48}, "2", scanDwellSeconds_ == 2);
-  button(Rect{124, 102, 52, 48}, "5", scanDwellSeconds_ == 5);
-  button(Rect{182, 102, 52, 48}, "10", scanDwellSeconds_ == 10);
+  button(Rect{8, 102, 52, 48}, "1", scanDwellMs_ == 1000);
+  button(Rect{66, 102, 52, 48}, "2", scanDwellMs_ == 2000);
+  button(Rect{124, 102, 52, 48}, "5", scanDwellMs_ == 5000);
+  button(Rect{182, 102, 52, 48}, "10", scanDwellMs_ == 10000);
 
-  text(String("Current: ") + scanDwellSeconds_ + " seconds",
+  String currentDwell = scanDwellMs_ < 1000
+      ? String(static_cast<float>(scanDwellMs_) / 1000.0f, 2) + " seconds"
+      : String(scanDwellMs_ / 1000) + " seconds";
+  text(String("Current: ") + currentDwell,
        W / 2, 188, theme_.fonts.body, theme_.colors.primary, MC_DATUM);
   text("Saved automatically", W / 2, 224,
        theme_.fonts.small, theme_.colors.textDim, MC_DATUM);
@@ -3318,7 +3511,9 @@ void NbdUi::drawSettings() {
     wifiValue = wifiStatusText();
   }
   row(Rect{0, 42 + ROW_H * 2, W, ROW_H}, "Wi-Fi", wifiValue.c_str());
-  String dwellValue = String(scanDwellSeconds_) + " sec >";
+  String dwellValue = scanDwellMs_ < 1000
+      ? String(static_cast<float>(scanDwellMs_) / 1000.0f, 2) + " sec >"
+      : String(scanDwellMs_ / 1000) + " sec >";
   row(Rect{0, 42 + ROW_H * 3, W, ROW_H}, "Scan Dwell Time", dwellValue.c_str());
   row(Rect{0, 42 + ROW_H * 4, W, ROW_H}, "Audio", ">");
   row(Rect{0, 42 + ROW_H * 5, W, ROW_H}, "Radio Connection", "P3 / 19200");
@@ -3452,7 +3647,7 @@ int NbdUi::workingPosition() const {
   return workingPositionForDbIndex(state_.activeMemory >= 0 ? state_.activeMemory : state_.memoryCursor);
 }
 
-void NbdUi::webSetMemoryFilter(const std::vector<String>& tags, bool useOr) {
+void NbdUi::webSetMemoryFilter(const std::vector<String>& tags, bool useOr, bool favoriteOnly) {
   stopScan();
   activeTags_.clear();
 
@@ -3474,14 +3669,16 @@ void NbdUi::webSetMemoryFilter(const std::vector<String>& tags, bool useOr) {
   }
 
   tagFilterOr_ = useOr;
+  favoriteOnly_ = favoriteOnly;
   workingSource_ = WorkingSource::Memories;
   memoryPage_ = 0;
   tagPage_ = 0;
   rebuildWorkingMemories();
 
-  Serial.printf("[web-working] source=memories filter=%s tags=%u matches=%u\n",
+  Serial.printf("[web-working] source=memories filter=%s tags=%u favorite=%s matches=%u\n",
                 tagFilterOr_ ? "OR" : "AND",
                 static_cast<unsigned>(activeTags_.size()),
+                favoriteOnly_ ? "yes" : "no",
                 static_cast<unsigned>(workingMemories_.size()));
 
   if (screen_ == Screen::Memories || screen_ == Screen::TagFilter ||
@@ -3509,6 +3706,10 @@ void NbdUi::webStartScan(int direction) {
 
   stopScan();
   startScan(requested);
+}
+
+void NbdUi::webStopScan() {
+  stopScan();
 }
 
 void NbdUi::webSelectSdSource() {
@@ -3709,15 +3910,23 @@ void NbdUi::webStepWorkingMemory(int direction) {
   stepWorkingMemory(direction >= 0 ? 1 : -1);
 }
 
-void NbdUi::webSetFrequency(uint32_t hz) {
+bool NbdUi::webSetFrequency(uint32_t hz) {
+  if (!G106Controller::frequencySupported(hz)) {
+    Serial.printf("[web-radio] rejected frequency=%lu outside G106 HF range\n",
+                  static_cast<unsigned long>(hz));
+    return false;
+  }
   stopScan();
-  if (hz == 0) return;
   const bool hadListContext =
     state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
   setDisplayedFrequency(hz, true);
+  rigFrequencyTargetHz_ = hz;
+  rigFrequencyGuardUntil_ = millis() + RIG_FREQUENCY_GUARD_MS;
+  rigFrequencyGuardActive_ = true;
   g106_.setFrequency(hz);
   if (screen_ == Screen::Operate) refreshOperateDynamic(true, false, hadListContext);
   Serial.printf("[web-radio] frequency=%lu\n", static_cast<unsigned long>(hz));
+  return true;
 }
 
 void NbdUi::webSetMode(G106Mode mode) {
@@ -3725,6 +3934,9 @@ void NbdUi::webSetMode(G106Mode mode) {
   const bool hadListContext =
     state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
   setDisplayedMode(mode, true);
+  rigModeTarget_ = mode;
+  rigModeGuardUntil_ = millis() + RIG_MODE_GUARD_MS;
+  rigModeGuardActive_ = true;
   g106_.setMode(mode);
   if (screen_ == Screen::Operate) refreshOperateDynamic(false, true, hadListContext);
   Serial.printf("[web-radio] mode=%s\n", modeLabel(mode));
@@ -3732,7 +3944,40 @@ void NbdUi::webSetMode(G106Mode mode) {
 
 void NbdUi::webVfoButtonPressed() {
   stopScan();
-  vfoButtonPressed();
+
+  const bool inWorkingContext =
+      state_.activeMemory >= 0 || activePotaIndex_ >= 0 || activeSotaIndex_ >= 0;
+
+  // Browser RIG context selector: VFO A -> VFO B -> current working list -> VFO A.
+  // The proven TFT VFO button behavior is intentionally left unchanged.
+  if (inWorkingContext) {
+    state_.activeVfo = 0;
+    g106_.selectVfo(0);
+    restoreActiveVfo();
+    Serial.printf("[web-vfo] context=VFO A %lu Hz %s\n",
+                  static_cast<unsigned long>(state_.frequencyHz), modeLabel(state_.mode));
+    if (screen_ == Screen::Operate) refreshOperateDynamic(true, true, true);
+    return;
+  }
+
+  if (state_.activeVfo == 0) {
+    toggleVfo();
+    return;
+  }
+
+  // VFO B -> MEM/current source. Re-enter the cursor position when it is still
+  // in the filtered working set, otherwise start at the first visible item.
+  const size_t count = workingListCount();
+  if (count == 0) {
+    Serial.println("[web-vfo] working list empty; staying on VFO B");
+    return;
+  }
+
+  int position = workingPosition();
+  if (position < 0 || position >= static_cast<int>(count)) position = 0;
+  webTuneWorkingPosition(position);
+  Serial.printf("[web-vfo] context=%s position=%d/%u\n",
+                workingSourceName().c_str(), position + 1, static_cast<unsigned>(count));
 }
 
 void NbdUi::webSetG106Link(bool enabled) {

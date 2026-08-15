@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MemPuck G106</title>
+<link rel="stylesheet" href="/app.css?v=026r3">
+</head>
+<body><div class="wrap">
+<header class="box app-header">
+  <div class="app-header-row">
+    <div><div class="brand">MemPuck</div><div class="app-model">G106 · <span id="clientVersionHeader">v026</span></div></div>
+    <div class="app-header-state"><div id="receiverState">G106 · CONNECTING</div><div class="sub" id="net"></div><div class="sub" id="headerSource">SD CARD</div></div>
+  </div>
+  <nav class="nav app-tabs" aria-label="MemPuck screens">
+    <button id="nav-operate" onclick="showScreen('operate')">RIG</button>
+    <button id="nav-mem" onclick="showScreen('mem')">LIST</button>
+    <button id="nav-sources" onclick="showScreen('sources')">SRC</button>
+    <button id="nav-settings" onclick="showScreen('settings')">CFG</button>
+  </nav>
+</header>
+
+<div id="operate" class="screen">
+  <section class="box rig-panel app-rig">
+    <div class="frequency-title"><span></span><b>FREQUENCY</b><span></span></div>
+    <div class="freq-wheels" id="freqWheels" aria-label="Frequency tuning controls"></div>
+    <button id="directEntryBtn" class="rig-direct" onclick="showDirectEntry()">DIRECT ENTRY</button>
+    <div class="modebar" id="modebar"></div>
+    <div class="rig-info" id="operateMemoryInfo" ondblclick="openRigInfoEditor(event)">
+      <div class="rig-info-top"><div class="memname" id="operateLine1">VFO A</div><div class="rig-position" id="workingPos">VFO A</div></div>
+      <div class="sub rig-info-detail" id="operateLine2">Working frequency</div>
+    </div>
+    <div class="operate-buttons rig-five"><button id="scanPrevBtn" onclick="rigLargeStep(-1)">&lt;&lt;</button><button id="stepPrevBtn" onclick="rigSmallStep(-1)">&lt;</button><button id="vfoBtn" onclick="vfoButton()">VFO A</button><button id="stepNextBtn" onclick="rigSmallStep(1)">&gt;</button><button id="scanNextBtn" onclick="rigLargeStep(1)">&gt;&gt;</button></div>
+    <div class="rig-audio"><b>VOL</b><input id="rigVolume" type="range" min="0" max="100" step="1" oninput="previewRigVolume()" onchange="saveRigVolume()"><span class="value" id="rigVolumeValue">50</span></div>
+    <div class="rig-front" id="rigFrontEndBar"></div>
+    <div class="rig-hint" id="rigStepHint">VFO steps: &lt; &gt; 1 kHz &middot; &lt;&lt; &gt;&gt; 10 kHz</div>
+    <div class="rig-message" id="radioMsg" role="status" aria-live="polite"></div>
+  </section>
+</div>
+
+<div id="mem" class="screen">
+  <div id="memBrowser" class="app-list">
+    <section class="box app-list-filter">
+      <div class="app-list-head">
+        <div>
+          <div class="app-list-source" id="listSourceLabel">SD CARD</div>
+          <div class="section-title" id="listFilterTitle">MEMORY FILTER</div>
+        </div>
+        <div class="app-list-count" id="memmsg">0 / 0</div>
+      </div>
+      <div class="tagcloud app-list-tags" id="tagcloud"></div>
+    </section>
+    <div class="list app-memory-list" id="memories"></div>
+    <div class="app-list-help">TAP A MEMORY FOR DETAILS · DOUBLE-TAP TO LOAD IN MEM MODE</div>
+  </div>
+
+  <div id="memEditor" class="editor app-memory-editor" role="dialog" aria-modal="true" aria-label="Memory editor">
+    <div class="box app-memory-editor-box">
+      <div class="head app-editor-head"><div><div class="app-list-source">LIST</div><div class="section-title" style="margin:0">MEMORY EDITOR</div></div><div class="spacer"></div><button type="button" aria-label="Close memory editor" title="Close" onclick="cancelEditor()">X</button></div>
+      <div class="editor-grid app-editor-grid" style="margin-top:12px">
+        <div class="field"><label>NAME</label><input id="e-name" maxlength="23"></div>
+        <div class="field"><label>FREQUENCY Hz</label><input id="e-freq" inputmode="numeric"></div>
+        <div class="field"><label>MODE</label><select id="e-mode"></select></div>
+      </div>
+      <div class="field"><label>TAGS</label><input id="e-tags" maxlength="39"></div>
+      <div class="field"><label>NOTES</label><textarea id="e-notes" maxlength="111"></textarea></div>
+      <div class="app-editor-flags"><button id="e-fav" type="button" onclick="toggleEditingFavorite()">FAV</button><button id="e-skip" type="button" onclick="toggleEditingSkip()">SKIP</button></div>
+      <div class="actions app-editor-actions"><button onclick="cancelEditor()">CANCEL</button><button id="tuneBtn" onclick="tuneEditing()">TUNE</button><button id="deleteBtn" class="danger" onclick="deleteEditing()">DELETE</button><button class="primary" onclick="saveEditing()">SAVE</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="sources" class="screen">
+  <div class="app-source">
+    <section class="box app-source-home">
+      <div class="app-list-source">SRC</div>
+      <div class="section-title">FREQUENCY SOURCES</div>
+      <div class="app-source-card" onclick="selectSdSource()">
+        <div><div class="app-source-name">SD MEMORIES</div><div class="app-source-desc">Saved memories on the MemPuck SD card</div></div>
+        <div class="app-source-state" id="sourceSdState">LOAD &gt;</div>
+      </div>
+      <div class="app-source-card" onclick="togglePotaPanel()">
+        <div><div class="app-source-name">POTA</div><div class="app-source-desc">Live Parks on the Air spots</div></div>
+        <div class="app-source-state" id="sourcePotaState">LIVE SPOTS &gt;</div>
+      </div>
+      <div class="app-source-card" onclick="toggleSotaPanel()">
+        <div><div class="app-source-name">SOTA</div><div class="app-source-desc">Live Summits on the Air spots</div></div>
+        <div class="app-source-state" id="sourceSotaState">LIVE SPOTS &gt;</div>
+      </div>
+      <div class="app-source-card" onclick="togglePackPanel()">
+        <div><div class="app-source-name">FREQUENCY PACKS</div><div class="app-source-desc">Import, export, or download a pack template</div></div>
+        <div class="app-source-state" id="sourcePackState">TOOLS &gt;</div>
+      </div>
+      <div class="app-source-help">CHOOSE WHAT FILLS LIST · MANAGE SAVED FREQUENCIES WITH PACK TOOLS</div>
+    </section>
+
+    <section id="potaPanel" class="g106-panel box app-source-detail">
+      <div class="app-source-detail-head"><div><div class="app-list-source">LIVE SOURCE</div><div class="section-title">POTA</div></div><button type="button" onclick="closeSourcePanel()">CLOSE</button></div>
+      <div class="app-source-filter-head"><b>FILTERS</b><button type="button" onclick="clearPotaFilters()">CLEAR</button></div>
+      <div class="field"><label>BANDS</label><div class="tagcloud app-source-filters" id="potaBands"></div></div>
+      <div class="field"><label>MODES</label><div class="tagcloud app-source-filters" id="potaModes"></div></div>
+      <div class="field"><label>REGIONS</label><div class="tagcloud app-source-filters" id="potaRegions"></div></div>
+      <div class="app-source-refresh"><div class="field"><label>REFRESH</label><select id="potaRefresh" onchange="setPotaRefresh()"><option value="0">MANUAL</option><option value="5">5 MIN</option><option value="10">10 MIN</option><option value="15">15 MIN</option><option value="30">30 MIN</option><option value="60">60 MIN</option></select></div><div class="app-source-count" id="potaCount">0 MATCHES</div></div>
+      <div class="app-source-actions"><button onclick="refreshPota()">REFRESH NOW</button><button class="primary" id="usePotaBtn" onclick="useCachedPota()">LOAD MATCHES</button></div>
+      <div class="note app-source-status" id="potaStatus">No POTA snapshot loaded</div>
+    </section>
+
+    <section id="sotaPanel" class="g106-panel box app-source-detail">
+      <div class="app-source-detail-head"><div><div class="app-list-source">LIVE SOURCE</div><div class="section-title">SOTA</div></div><button type="button" onclick="closeSourcePanel()">CLOSE</button></div>
+      <div class="app-source-filter-head"><b>FILTERS</b><button type="button" onclick="clearSotaFilters()">CLEAR</button></div>
+      <div class="field"><label>BANDS</label><div class="tagcloud app-source-filters" id="sotaBands"></div></div>
+      <div class="field"><label>MODES</label><div class="tagcloud app-source-filters" id="sotaModes"></div></div>
+      <div class="field"><label>REGIONS</label><div class="tagcloud app-source-filters" id="sotaRegions"></div></div>
+      <div class="app-source-refresh"><div class="field"><label>REFRESH</label><select id="sotaRefresh" onchange="setSotaRefresh()"><option value="0">MANUAL</option><option value="5">5 MIN</option><option value="10">10 MIN</option><option value="15">15 MIN</option><option value="30">30 MIN</option><option value="60">60 MIN</option></select></div><div class="app-source-count" id="sotaCount">0 MATCHES</div></div>
+      <div class="app-source-actions"><button onclick="refreshSota()">REFRESH NOW</button><button class="primary" id="useSotaBtn" onclick="useCachedSota()">LOAD MATCHES</button></div>
+      <div class="note app-source-status" id="sotaStatus">No SOTA snapshot loaded</div>
+    </section>
+
+    <section id="packPanel" class="g106-panel box app-source-detail">
+      <div class="app-source-detail-head"><div><div class="app-list-source">SD CARD</div><div class="section-title">FREQUENCY PACKS</div></div><button type="button" onclick="closeSourcePanel()">CLOSE</button></div>
+      <div class="app-pack-intro">Packs use the same versioned JSON format as the MemPuck SD memory database. APPEND adds only new frequencies; REPLACE swaps the complete saved-memory database after validation. Imported FAV and SKIP values are ignored: those are local MemPuck choices.</div>
+      <div class="app-pack-tools">
+        <button type="button" class="app-pack-ai" onclick="copyMemoryPackAiPrompt()">COPY AI PROMPT</button>
+        <button type="button" onclick="downloadMemoryTemplate()">DOWNLOAD TEMPLATE</button>
+        <button type="button" onclick="exportMemories()">EXPORT CURRENT</button>
+      </div>
+      <div class="field app-pack-file"><label>PACK FILE</label><input id="memoryImportFile" type="file" accept=".json,application/json" onchange="inspectMemoryPack()"></div>
+      <div class="app-pack-preview" id="memoryPackStatus">NO PACK SELECTED</div>
+      <div class="app-pack-actions"><button id="packAppendBtn" class="primary" disabled onclick="importMemories('append')">IMPORT + APPEND</button><button id="packReplaceBtn" disabled onclick="importMemories('replace')">IMPORT + REPLACE</button></div>
+      <div class="note app-source-status">Current schema includes name, frequency, mode, tags, notes, FAV and SKIP. Frequency-pack imports always start new memories with FAV OFF and SKIP OFF; EXPORT CURRENT preserves your actual local flags. Supported G106 pack frequencies are 0.550–30.000 MHz.</div><div class="note app-source-status">AI pack format is vendor-neutral. Tested/recommended workflow: ChatGPT. COPY AI PROMPT asks the AI to return a downloadable JSON file for easy phone use.</div>
+    </section>
+  </div>
+</div>
+<div id="settings" class="screen">
+  <div class="app-settings">
+    <section class="box app-config-shell">
+      <div class="app-list-source">CFG</div>
+      <div class="section-title">CONFIGURATION</div>
+
+      <div class="cfg-window">
+        <button class="cfg-window-head" type="button" onclick="toggleCfgSection('display')"><span>DISPLAY</span><span id="cfgMark-display">+</span></button>
+        <div class="cfg-window-body" id="cfgBody-display">
+          <div class="cfg-button-row">
+            <button id="cfgThemeDark" type="button" onclick="setClientTheme('dark')">DARK</button>
+            <button id="cfgThemeLight" type="button" onclick="setClientTheme('light')">LIGHT</button>
+            <button id="cfgThemeHue" type="button" onclick="setClientTheme('hue')">HUE</button>
+          </div>
+          <div class="cfg-hue-row" id="cfgHueRow">
+            <b>HUE</b>
+            <input id="cfgHue" type="range" min="0" max="359" step="1" oninput="setClientHue(Number(this.value))">
+            <span class="value" id="cfgHueValue">045°</span>
+          </div>
+          <div class="note">Display preferences are stored in this browser. They do not change the radio or S3 hardware.</div>
+        </div>
+      </div>
+
+      <div class="cfg-window">
+        <button class="cfg-window-head" type="button" onclick="toggleCfgSection('steps')"><span>TUNING STEPS</span><span id="cfgMark-steps">+</span></button>
+        <div class="cfg-window-body" id="cfgBody-steps">
+          <div class="cfg-label">HF LARGE STEP</div>
+          <div class="cfg-button-row">
+            <button id="cfgLarge1000000" type="button" onclick="setLargeStep(1000000)">1 MHZ</button>
+            <button id="cfgLarge100000" type="button" onclick="setLargeStep(100000)">100 KHZ</button>
+            <button id="cfgLarge10000" type="button" onclick="setLargeStep(10000)">10 KHZ</button>
+          </div>
+          <div class="cfg-label cfg-label-gap">HF SMALL STEP</div>
+          <div class="cfg-button-row cfg-four">
+            <button id="cfgSmall1000" type="button" onclick="setSmallStep(1000)">1 KHZ</button>
+            <button id="cfgSmall100" type="button" onclick="setSmallStep(100)">100 HZ</button>
+            <button id="cfgSmall10" type="button" onclick="setSmallStep(10)">10 HZ</button>
+            <button id="cfgSmall1" type="button" onclick="setSmallStep(1)">1 HZ</button>
+          </div>
+          <div class="note">These control the RIG &lt; &gt; and &lt;&lt; &gt;&gt; VFO buttons. Digit-wheel increments remain fixed to their displayed place value.</div>
+        </div>
+      </div>
+
+      <div class="cfg-window">
+        <button class="cfg-window-head" type="button" onclick="toggleCfgSection('scan')"><span>SCAN</span><span id="cfgMark-scan">+</span></button>
+        <div class="cfg-window-body" id="cfgBody-scan">
+          <div class="cfg-label">VFO AND MEMORY DWELL (SECONDS)</div>
+          <div class="cfg-button-row cfg-six">
+            <button id="cfgDwell025" type="button" onclick="setScanDwellWeb(0.25)">.25</button>
+            <button id="cfgDwell05" type="button" onclick="setScanDwellWeb(0.5)">.5</button>
+            <button id="cfgDwell1" type="button" onclick="setScanDwellWeb(1)">1</button>
+            <button id="cfgDwell2" type="button" onclick="setScanDwellWeb(2)">2</button>
+            <button id="cfgDwell5" type="button" onclick="setScanDwellWeb(5)">5</button>
+            <button id="cfgDwell10" type="button" onclick="setScanDwellWeb(10)">10</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cfg-window">
+        <button class="cfg-window-head" type="button" onclick="toggleCfgSection('wifi')"><span>WI-FI</span><span id="cfgMark-wifi">+</span></button>
+        <div class="cfg-window-body" id="cfgBody-wifi">
+          <div class="cfg-status-line"><b>STATUS</b><span id="wifiSetting">...</span></div>
+          <div class="field"><label>HOSTNAME / AP SSID</label><div class="toolbar"><input id="wifiHost" maxlength="31" autocomplete="off"><button onclick="saveWifiHost()">SAVE</button></div><div class="note" id="wifiMdns"></div></div>
+          <div class="field"><label>NETWORK</label><div class="toolbar"><input id="wifiSsid" maxlength="32" autocomplete="off" placeholder="SSID"><button onclick="scanWifi()">SCAN</button></div></div>
+          <div class="field"><label>PASSWORD</label><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank for open network"></div>
+          <div class="cfg-button-row cfg-wifi-actions"><button class="primary" onclick="connectWifi()">SAVE & CONNECT</button><button onclick="forgetWifi()">FORGET</button><button id="wifiApBtn" onclick="toggleWifiAp()">START AP</button></div>
+          <div class="tagcloud" id="wifiNetworks"></div>
+        </div>
+      </div>
+
+      <div class="cfg-window">
+        <button class="cfg-window-head" type="button" onclick="toggleCfgSection('radio')"><span>RADIO STATUS</span><span id="cfgMark-radio">+</span></button>
+        <div class="cfg-window-body" id="cfgBody-radio">
+          <div class="cfg-status-line"><b>RADIO</b><span id="cfgRadioState">G106 OFFLINE</span></div>
+          <div class="cfg-status-line"><b>CAT</b><span>CI-V 0x70 · 19200 BAUD</span></div>
+          <div class="cfg-status-line"><b>TRANSPORT</b><span id="cfgTransportState">CONNECTING</span></div>
+          <button type="button" class="cfg-full-button" onclick="syncRadio()">SYNC NOW</button>
+          <div class="note">This target is fixed to the Xiegu G106. Profile selection and routine CAT link on/off controls are intentionally not exposed.</div>
+        </div>
+      </div>
+
+      <button class="cfg-about-link" type="button" onclick="showScreen('about')"><span>ABOUT</span><span>&gt;</span></button>
+    </section>
+  </div>
+</div>
+
+<div id="about" class="screen">
+  <div class="app-about">
+    <section class="box app-about-card">
+      <div class="head"><button type="button" aria-label="Close About" title="Close" onclick="showScreen('settings')">X</button><div class="section-title" style="margin:0">ABOUT</div></div>
+      <div class="about-art" role="img" aria-label="MemPuck Puck artwork"></div>
+      <div class="about-brand">MemPuck</div>
+      <div class="about-model">G-Series · Headless G106 Controller</div>
+      <div class="about-version">WEB APP <span id="aboutClientVersion">v026</span></div>
+      <div class="about-version">FIRMWARE <span id="aboutFirmware">...</span><span id="aboutVersionNote"></span></div>
+      <div class="about-hardware">Seeed XIAO ESP32-S3 · Xiegu G106 · CI-V 0x70 · 19200 baud</div>
+      <div class="about-author">Mark Zimmerman · N5NBD</div>
+    </section>
+  </div>
+</div>
+<div id="appNotice" class="app-notice" role="alert" aria-live="assertive"><div class="app-notice-title" id="appNoticeTitle">NOTICE</div><div id="appNoticeText"></div></div>
+<div id="directOverlay" class="direct-overlay" role="dialog" aria-modal="true" aria-labelledby="directTitle">
+  <div class="direct-box">
+    <div class="head"><div class="section-title" id="directTitle" style="margin:0">DIRECT ENTRY</div><div class="spacer"></div><button type="button" aria-label="Close direct entry" onclick="hideDirectEntry()">X</button></div>
+    <input id="radioFreq" inputmode="decimal" autocomplete="off" placeholder="7.074 or 07.074.000 or 07074">
+    <div class="direct-actions"><button onclick="hideDirectEntry()">CANCEL</button><button class="primary" id="directTuneBtn" onclick="setFrequency()">TUNE</button></div>
+    <div class="note" id="directMsg" style="margin-top:8px">Enter MHz with a decimal, or type display digits from the left (07074 = 7.074 MHz).</div>
+  </div>
+</div>
+<div id="waitOverlay" class="wait-overlay" aria-live="polite" aria-busy="true">
+  <div class="wait-box"><div class="wait-title">PLEASE WAIT</div><div class="wait-detail" id="waitDetail">Loading...</div></div>
+</div>
+<script src="/app.js?v=026r3" defer></script></body></html>

@@ -1,5 +1,6 @@
 #include "nbd_web.h"
 #include "nbd_version.h"
+#include "nbd_web_assets.h"
 
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -9,491 +10,20 @@
 
 namespace nbd {
 
-namespace {
-
-const char WEB_PAGE[] PROGMEM = R"HTML(<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>MemPuck G-Series</title>
-<style>
-:root{--bg:#000;--primary:#fff}
-*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--primary);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;transition:background .12s,color .12s}
-.wrap{max-width:1080px;margin:auto;padding:8px}.box{background:var(--bg);border:2px solid var(--primary);border-radius:5px;padding:10px;margin-bottom:8px}
-.head{display:flex;align-items:center;gap:8px}.brand{font-weight:850;letter-spacing:.06em;font-size:1.15rem}.header-source{font-weight:850;letter-spacing:.06em;font-size:1.15rem;text-align:right;white-space:nowrap}.sub{color:var(--primary);font-size:.78rem}.spacer{flex:1}
-.nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.nav button{flex:1;min-width:72px}
-button,input,select,textarea{font:inherit;border:2px solid var(--primary);background:var(--bg);color:var(--primary);border-radius:4px;padding:9px}
-button{font-weight:760;min-height:42px;cursor:pointer}button.active,button.primary,.tagcloud button.selected{background:var(--primary);color:var(--bg);border-color:var(--primary)}.danger{border-color:var(--primary)!important;color:var(--primary)!important}
-.screen{display:none}.screen.active{display:block}.big{font-size:1.18rem;font-weight:850;margin-top:3px;white-space:nowrap}
-.section-title{font-weight:850;letter-spacing:.05em;margin-bottom:7px}.toolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.msg{font-size:.78rem;color:var(--primary);margin-left:auto}
-.list{margin-top:8px;max-height:68vh;overflow:auto}.memrow{display:grid;grid-template-columns:1.05fr .8fr .55fr;gap:8px;align-items:center;border:2px solid var(--primary);background:var(--bg);border-radius:5px;padding:9px;margin-bottom:7px;cursor:pointer}
-.memname{font-weight:800}.memfreq{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:800}.memmode{text-align:right;font-weight:750}.memtags{grid-column:1/-1;color:var(--primary);font-size:.76rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tags-head{display:flex;align-items:center;gap:6px;margin-bottom:7px}.tags-head .section-title{margin:0}.tagcloud{display:flex;flex-wrap:wrap;gap:6px}.tagcloud button{min-height:36px;padding:6px 9px}
-.editor{display:none}.editor.active{display:block}.editor-grid{display:grid;grid-template-columns:1fr 1fr .65fr;gap:7px}.field{margin-bottom:7px}.field label{display:block;font-size:.7rem;color:var(--primary);font-weight:800;margin:0 0 2px 2px}.field input,.field select,.field textarea{width:100%}.field textarea{min-height:82px;resize:vertical}.actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.actions button{min-width:92px}
-.settings-row,.source-row{display:flex;align-items:center;gap:8px;border-top:1px solid var(--primary);padding:11px 2px}.settings-row:first-of-type,.source-row:first-of-type{border-top:0}.settings-row b,.source-row b{flex:1}.value{color:var(--primary);text-align:right}
-.note{color:var(--primary);font-size:.82rem;line-height:1.35}.empty{text-align:center;color:var(--primary);padding:26px}
-.freq-control{display:grid;grid-template-columns:1fr auto;gap:7px;align-items:end}.freq-control input{width:100%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.35rem;font-weight:850}.freq-control input,.freq-control>button{height:50px;min-height:50px}.freq-control>button{align-self:end}
-.freq-wheels{display:flex;align-items:center;justify-content:center;gap:4px;margin-top:8px;overflow-x:auto;padding:3px 0 5px}.freq-wheel{display:grid;grid-template-rows:30px 44px 30px;min-width:48px;border:2px solid var(--primary);border-radius:5px;background:var(--bg);user-select:none}.freq-wheel button{border:0;border-radius:0;min-height:30px;height:30px;padding:0;font-size:1rem}.freq-wheel .wheel-digit{display:flex;align-items:center;justify-content:center;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.65rem;font-weight:900;border-top:1px solid var(--primary);border-bottom:1px solid var(--primary)}.wheel-sep{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.7rem;font-weight:900;align-self:center}.freq-wheel.pending{box-shadow:0 0 0 2px var(--primary) inset}
-.modebar{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}.modebar button{padding:7px 3px;min-width:0}.operate-buttons{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
-.g106-panel{display:none}.g106-panel.active{display:block}
-.wait-overlay{display:none;position:fixed;inset:0;background:var(--bg);z-index:9999;align-items:center;justify-content:center;padding:18px}
-.wait-overlay.active{display:flex}.wait-box{min-width:230px;max-width:90vw;background:var(--bg);border:3px solid var(--primary);border-radius:6px;padding:18px;text-align:center;box-shadow:6px 6px 0 var(--primary)}
-.wait-title{font-weight:900;letter-spacing:.07em;font-size:1.05rem}.wait-detail{margin-top:8px;color:var(--primary);font-size:.86rem}
-@media(max-width:700px){.wrap{padding:6px}.memrow{grid-template-columns:1fr .65fr}.memmode{grid-column:2}.memtags{grid-column:1/-1}.editor-grid{grid-template-columns:1fr}.list{max-height:none}.actions button{flex:1}.nav button{min-width:0}.big{font-size:1.05rem}.modebar{grid-template-columns:repeat(3,1fr)}.freq-wheel{min-width:42px}}
-</style>
-</head>
-<body><div class="wrap">
-<div class="box">
-  <div class="head"><div><div class="brand">MemPuck</div><div class="sub">G-Series Radio Controller</div></div><div class="spacer"></div><div><div class="header-source" id="headerSource">SD CARD</div><div class="sub" id="net" style="text-align:right"></div></div></div>
-  <div class="nav">
-    <button id="nav-operate" onclick="showScreen('operate')">RADIO</button>
-    <button id="nav-mem" onclick="showScreen('mem')">LIST</button>
-    <button id="nav-sources" onclick="showScreen('sources')">SOURCE</button>
-    <button id="nav-settings" onclick="showScreen('settings')">CONFIG</button>
-  </div>
-</div>
-
-<div id="operate" class="screen">
-  <div class="box">
-    <div class="head"><div class="section-title" style="margin:0">OPERATE</div><div class="spacer"></div><div class="big" id="workingPos">0/0</div></div>
-    <div class="freq-wheels" id="freqWheels" aria-label="Frequency tuning wheels"></div>
-    <div class="freq-control" style="margin-top:8px"><div class="field" style="margin:0"><label>DIRECT FREQUENCY — PRESS ENTER TO TUNE</label><input id="radioFreq" inputmode="decimal" autocomplete="off"></div><button id="storeBtn" title="Create a new memory from the active radio frequency and mode" onclick="newMemoryFromRadio()" style="display:none">STORE</button></div>
-    <div class="modebar" id="modebar" style="margin-top:8px"></div>
-    <div class="box" id="operateMemoryInfo" onclick="openActiveSdMemory()" style="margin:8px 0 0 0;padding:9px">
-      <div class="memname" id="operateLine1">VFO A</div>
-      <div class="sub" id="operateLine2" style="margin-top:3px">Working frequency</div>
-    </div>
-    <div class="operate-buttons" style="grid-template-columns:1fr 1fr 1.35fr 1fr 1fr"><button id="scanPrevBtn" onclick="scanMemory(-1)">&lt;&lt;</button><button onclick="stepMemory(-1)">&lt;</button><button id="vfoBtn" onclick="vfoButton()">VFO A</button><button onclick="stepMemory(1)">&gt;</button><button id="scanNextBtn" onclick="scanMemory(1)">&gt;&gt;</button></div>
-    <div class="note" id="radioMsg" style="margin-top:8px"></div>
-  </div>
-</div>
-
-<div id="mem" class="screen">
-  <div id="memBrowser">
-    <div class="box">
-      <div class="tags-head"><div class="section-title">LIST</div><div class="spacer"></div><button id="logicBtn" onclick="toggleLogic()">AND</button></div>
-      <div class="tagcloud" id="tagcloud"></div>
-      <div class="toolbar" style="margin-top:8px"><button onclick="clearTags()">CLEAR</button><button class="primary" onclick="newMemory()">NEW</button><button onclick="loadMemories(true)">REFRESH</button><span class="msg" id="memmsg"></span></div>
-    </div>
-    <div class="list" id="memories"></div>
-  </div>
-
-  <div id="memEditor" class="editor">
-    <div class="box">
-      <div class="head"><button type="button" aria-label="Close memory editor" title="Close" onclick="cancelEditor()">X</button><div class="section-title" style="margin:0">MEMORY EDITOR</div><div class="spacer"></div></div>
-      <div class="editor-grid" style="margin-top:8px">
-        <div class="field"><label>NAME</label><input id="e-name" maxlength="23"></div>
-        <div class="field"><label>FREQUENCY Hz</label><input id="e-freq" inputmode="numeric"></div>
-        <div class="field"><label>MODE</label><select id="e-mode"></select></div>
-      </div>
-      <div class="field"><label>TAGS</label><input id="e-tags" maxlength="39"></div>
-      <div class="field"><label>NOTES</label><textarea id="e-notes" maxlength="111"></textarea></div>
-      <div class="actions"><button onclick="cancelEditor()">CANCEL</button><button id="tuneBtn" onclick="tuneEditing()">TUNE</button><button id="deleteBtn" class="danger" onclick="deleteEditing()">DELETE</button><button class="primary" onclick="saveEditing()">SAVE</button></div>
-    </div>
-  </div>
-</div>
-
-<div id="sources" class="screen">
-  <div class="box"><div class="section-title">SOURCES</div>
-    <div class="source-row" onclick="selectSdSource()" style="cursor:pointer"><b>SD MEMORIES</b><span class="value" id="sourceSdState">LOAD &gt;</span></div>
-    <div class="source-row" onclick="togglePotaPanel()" style="cursor:pointer"><b>POTA</b><span class="value" id="sourcePotaState">LIVE SPOTS &gt;</span></div>
-    <div class="source-row"><b>DX CLUSTER</b><span class="value">PLANNED</span></div>
-    <div class="source-row" onclick="toggleSotaPanel()" style="cursor:pointer"><b>SOTA</b><span class="value" id="sourceSotaState">LIVE SPOTS &gt;</span></div>
-    <div class="note" style="margin-top:8px">Choose what fills the LIST.</div>
-  </div>
-  <div id="potaPanel" class="g106-panel box">
-    <div class="head"><div class="section-title" style="margin:0">POTA</div><div class="spacer"></div></div>
-    <div class="field" style="margin-top:8px"><label>BANDS — SELECT ONE OR MORE</label><div class="tagcloud" id="potaBands"></div></div>
-    <div class="field"><label>MODES — SELECT ONE OR MORE</label><div class="tagcloud" id="potaModes"></div></div>
-    <div class="field"><label>REGIONS — SELECT ONE OR MORE</label><div class="tagcloud" id="potaRegions"></div></div>
-    <div class="field"><label>REFRESH</label><select id="potaRefresh" onchange="setPotaRefresh()"><option value="0">MANUAL</option><option value="5">5 MIN</option><option value="10">10 MIN</option><option value="15">15 MIN</option><option value="30">30 MIN</option><option value="60">60 MIN</option></select></div>
-    <div class="toolbar"><button onclick="refreshPota()">REFRESH NOW</button><button class="primary" id="usePotaBtn" onclick="useCachedPota()">LOAD MATCHES</button></div>
-    <div class="note" id="potaStatus" style="margin-top:8px">No POTA snapshot loaded</div>
-  </div>
-  <div id="sotaPanel" class="g106-panel box">
-    <div class="head"><div class="section-title" style="margin:0">SOTA</div><div class="spacer"></div></div>
-    <div class="field" style="margin-top:8px"><label>BANDS — SELECT ONE OR MORE</label><div class="tagcloud" id="sotaBands"></div></div>
-    <div class="field"><label>MODES — SELECT ONE OR MORE</label><div class="tagcloud" id="sotaModes"></div></div>
-    <div class="field"><label>REGIONS — SELECT ONE OR MORE</label><div class="tagcloud" id="sotaRegions"></div></div>
-    <div class="field"><label>REFRESH</label><select id="sotaRefresh" onchange="setSotaRefresh()"><option value="0">MANUAL</option><option value="5">5 MIN</option><option value="10">10 MIN</option><option value="15">15 MIN</option><option value="30">30 MIN</option><option value="60">60 MIN</option></select></div>
-    <div class="toolbar"><button onclick="refreshSota()">REFRESH NOW</button><button class="primary" id="useSotaBtn" onclick="useCachedSota()">LOAD MATCHES</button></div>
-    <div class="note" id="sotaStatus" style="margin-top:8px">No SOTA snapshot loaded</div>
-  </div>
-</div>
-
-<div id="settings" class="screen">
-  <div class="box"><div class="section-title">CONFIGURATION</div>
-    <div class="settings-row"><b>Theme</b><select id="themeSelect" onchange="setTheme(Number(this.value))"><option value="0">MemPuck Amber</option><option value="1">Dark</option><option value="2">Light</option><option value="3">Red</option><option value="4">Blue</option><option value="5">Green</option></select></div>
-    <div class="settings-row"><b>Brightness</b><select id="brightnessSelect" onchange="setBrightnessWeb(Number(this.value))"><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option><option>90</option><option>100</option></select></div>
-    <div class="settings-row" style="align-items:flex-start"><b>Wi-Fi</b><div style="flex:2;min-width:260px">
-      <div class="value" id="wifiSetting" style="text-align:left;margin-bottom:7px">...</div>
-      <div class="field"><label>HOSTNAME / AP SSID</label><div class="toolbar"><input id="wifiHost" maxlength="31" autocomplete="off" style="flex:1"><button onclick="saveWifiHost()">SAVE</button></div><div class="note" id="wifiMdns"></div></div>
-      <div class="field"><label>NETWORK</label><div class="toolbar"><input id="wifiSsid" maxlength="32" autocomplete="off" placeholder="SSID" style="flex:1"><button onclick="scanWifi()">SCAN</button></div></div>
-      <div class="field"><label>PASSWORD</label><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank for open network"></div>
-      <div class="toolbar"><button class="primary" onclick="connectWifi()">SAVE & CONNECT</button><button onclick="forgetWifi()">FORGET</button><button id="wifiApBtn" onclick="toggleWifiAp()">START AP</button></div>
-      <div class="tagcloud" id="wifiNetworks" style="margin-top:7px"></div>
-    </div></div>
-    <div class="settings-row" style="align-items:flex-start"><b>Memory Database</b><div style="flex:2;min-width:260px">
-      <div class="toolbar"><button onclick="exportMemories()">EXPORT JSON</button><input id="memoryImportFile" type="file" accept=".json,application/json" style="max-width:260px"></div>
-      <div class="toolbar" style="margin-top:7px"><button class="primary" onclick="importMemories('append')">IMPORT & APPEND</button><button onclick="importMemories('replace')">IMPORT & REPLACE</button></div>
-      <div class="note">Replace validates the complete file before overwriting. Append skips frequencies already present.</div>
-    </div></div>
-    <div class="settings-row"><b>Scan Dwell Time</b><select id="scanDwellSelect" onchange="setScanDwellWeb(Number(this.value))"><option value="1">1 sec</option><option value="2">2 sec</option><option value="5">5 sec</option><option value="10">10 sec</option></select></div>
-    <div class="settings-row"><b>AF / RX Front End</b><button type="button" id="audioOpenBtn" onclick="showAudioSettings()">AF 50 / NONE</button></div>
-    <div class="settings-row" onclick="showG106Settings()" style="cursor:pointer"><b>Radio Connection</b><span class="value" id="g106Setting">P3 / 19200 &gt;</span></div>
-    <div class="settings-row"><b>Touch Calibration</b><span class="value">CYD ONLY</span></div>
-    <div class="settings-row" onclick="showScreen('about')" style="cursor:pointer"><b>About</b><span class="value">&gt;</span></div>
-  </div>
-
-  <div id="audioPanel" class="g106-panel box">
-    <div class="head"><button type="button" aria-label="Close audio settings" title="Close" onclick="hideAudioSettings()">X</button><div class="section-title" style="margin:0">AUDIO / RX FRONT END</div><div class="spacer"></div></div>
-    <div class="settings-row"><b>AF Gain</b><input id="audioVolume" type="range" min="0" max="100" step="1" oninput="previewAudioWeb()" onchange="saveAudioWeb()"><span class="value" id="audioVolumeValue"></span></div>
-    <div class="settings-row"><b>Mute</b><button id="audioMuteBtn" onclick="toggleMuteWeb()">MUTE</button></div>
-    <div class="settings-row"><b>RX Front End</b><div class="modebar" id="frontEndBar" style="width:min(430px,100%);grid-template-columns:repeat(3,1fr)"></div></div>
-  </div>
-
-  <div id="g106Panel" class="g106-panel box">
-    <div class="head"><button type="button" aria-label="Close radio settings" title="Close" onclick="hideG106Settings()">X</button><div class="section-title" style="margin:0">RADIO CONNECTION</div><div class="spacer"></div></div>
-    <div class="settings-row"><b>Radio profile</b><select id="radioProfileSelect" onchange="setRadioProfileWeb(this.value)"><option value="AUTO">Auto</option><option value="G106">G106</option><option value="G90">G90</option></select></div>
-    <div class="settings-row"><b>CAT link</b><button id="linkBtn" onclick="toggleLink()">LINK OFF</button></div>
-    <div class="settings-row"><b>Radio status</b><span class="value" id="g106Status">OFFLINE</span></div>
-    <div class="toolbar" style="margin-top:8px"><button onclick="syncRadio()">SYNC NOW</button></div>
-    <div class="note">The browser and CYD share the same CAT link state.</div>
-  </div>
-</div>
-
-<div id="about" class="screen">
-  <div class="box"><div class="head"><button type="button" aria-label="Close About" title="Close" onclick="showScreen('settings')">X</button><div class="section-title" style="margin:0">ABOUT</div></div>
-    <div style="margin-top:14px;font-weight:850;font-size:1.25rem">MemPuck</div>
-    <div class="note" style="margin-top:6px">G-Series Radio Controller</div>
-    <div class="note" style="margin-top:18px">Mark Zimmerman, N5NBD</div>
-    <div class="note">Firmware )HTML" NBD106_VERSION R"HTML( &middot; )HTML" NBD106_VERSION_NOTE R"HTML(</div>
-  </div>
-</div>
-</div>
-<div id="waitOverlay" class="wait-overlay" aria-live="polite" aria-busy="true">
-  <div class="wait-box"><div class="wait-title">PLEASE WAIT</div><div class="wait-detail" id="waitDetail">Loading...</div></div>
-</div>
-<script>
-let memories=[], workingItems=[], sourceState={}, status={}, selectedTags=[], filterLogic='AND', editing=null, editorReturnScreen='mem', freqEditing=false, workingSignature='',sourceScreenSignature='',currentScreen='operate',sourcePanelIntent='',wheelPendingHz=null,wheelSendTimer=null,memoryClickTimer=null;
-let modes=['LSB','LSB-D','USB','USB-D','CW','AM'];
-const modeButtonLabel=m=>m==='LSB-D'?'L-D':(m==='USB-D'?'U-D':m);
-function availableModes(){return status.radioProfile==='G90'?['LSB','LSB-D','USB','USB-D','CW','CWR','AM','NFM']:['LSB','LSB-D','USB','USB-D','CW','AM']}
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmtHz=h=>{h=Number(h)||0;let s=String(h).padStart(8,'0');return s.slice(0,-6)+'.'+s.slice(-6,-3)+'.'+s.slice(-3)};
-const sourceLabel=s=>s==='SD MEMORIES'?'SD CARD':(s||'SD CARD');
-const wheelSteps=[10000000,1000000,100000,10000,1000,100,10,1];
-function frequencyDigits(hz){return String(Math.max(0,Math.min(99999999,Number(hz)||0))).padStart(8,'0')}
-function renderFrequencyWheels(){
-  const host=document.getElementById('freqWheels');if(!host)return;
-  const digits=frequencyDigits(wheelPendingHz??status.frequencyHz??0);
-  let html='';
-  wheelSteps.forEach((step,i)=>{
-    html+=`<div class="freq-wheel ${wheelPendingHz!==null?'pending':''}" onwheel="frequencyWheelScroll(event,${step})"><button aria-label="Increase ${step} Hz" onclick="tuneFrequencyWheel(${step},1)">&#9650;</button><div class="wheel-digit">${digits[i]}</div><button aria-label="Decrease ${step} Hz" onclick="tuneFrequencyWheel(${step},-1)">&#9660;</button></div>`;
-    if(i===1||i===4)html+='<div class="wheel-sep">.</div>';
-  });
-  host.innerHTML=html;
-}
-function frequencyWheelScroll(e,step){e.preventDefault();tuneFrequencyWheel(step,e.deltaY<0?1:-1)}
-function tuneFrequencyWheel(step,direction){
-  const base=Number(wheelPendingHz??status.frequencyHz??0);
-  const hz=Math.max(0,Math.min(99999999,base+Number(step)*Number(direction)));
-  wheelPendingHz=hz;status.frequencyHz=hz;
-  if(!freqEditing)document.getElementById('radioFreq').value=fmtHz(hz);
-  renderFrequencyWheels();
-  clearTimeout(wheelSendTimer);
-  wheelSendTimer=setTimeout(()=>sendWheelFrequency(hz),70);
-}
-async function sendWheelFrequency(hz){
-  try{
-    await postJson('/api/radio/frequency',{frequencyHz:hz});
-    document.getElementById('radioMsg').textContent='Frequency '+fmtHz(hz);
-  }catch(e){document.getElementById('radioMsg').textContent=e.message}
-  finally{if(wheelPendingHz===hz)wheelPendingHz=null;renderFrequencyWheels()}
-}
-const webThemes=[
-  {name:'MemPuck Amber',bg:'#000000',primary:'#ffb000'},
-  {name:'Dark',bg:'#000000',primary:'#ffffff'},
-  {name:'Light',bg:'#ffffff',primary:'#000000'},
-  {name:'Red',bg:'#000000',primary:'#ff3030'},
-  {name:'Blue',bg:'#000000',primary:'#4090ff'},
-  {name:'Green',bg:'#000000',primary:'#30ff60'}
-];
-function applyWebTheme(index){
-  index=Number(index);if(!Number.isInteger(index)||index<0||index>=webThemes.length)index=1;
-  const t=webThemes[index],r=document.documentElement.style;
-  r.setProperty('--bg',t.bg);r.setProperty('--primary',t.primary);
-  const sel=document.getElementById('themeSelect');if(sel)sel.value=String(index);
-}
-async function setTheme(index){
-  try{
-    await postJson('/api/config/theme',{index});
-    await loadStatus();
-  }catch(e){alert(e.message)}
-}
-function showWaiting(msg='Loading...'){document.getElementById('waitDetail').textContent=msg;document.getElementById('waitOverlay').classList.add('active')}
-function hideWaiting(){document.getElementById('waitOverlay').classList.remove('active')}
-function showScreen(name){currentScreen=name;document.querySelectorAll('.screen').forEach(x=>x.classList.remove('active'));document.getElementById(name).classList.add('active');['operate','mem','sources','settings'].forEach(n=>document.getElementById('nav-'+n)?.classList.toggle('active',n===name));if(name==='mem'){cancelEditor(false);loadWorkingList(true)}if(name==='sources'){sourcePanelIntent='';loadSources(true)}if(name!=='settings'){hideG106Settings();hideAudioSettings()}}
-function renderModes(){modes=availableModes();const bar=document.getElementById('modebar');bar.style.gridTemplateColumns=`repeat(${modes.length},1fr)`;bar.innerHTML=modes.map(m=>`<button class="${status.mode===m?'active':''}" onclick='setMode(${JSON.stringify(m)})'>${modeButtonLabel(m)}</button>`).join('')}
-function updateRadioControls(){
-  if(wheelPendingHz===null&&!freqEditing)document.getElementById('radioFreq').value=fmtHz(status.frequencyHz||0);
-  renderFrequencyWheels();
-  document.getElementById('vfoBtn').textContent=status.vfo||'VFO ?';
-  document.getElementById('vfoBtn').classList.toggle('active',!!status.vfoContextActive);
-  const storeBtn=document.getElementById('storeBtn');
-  if(storeBtn)storeBtn.style.display=status.vfoContextActive?'':'none';
-  renderModes();
-  document.getElementById('linkBtn').textContent=status.g106Link?'LINK ON':'LINK OFF';
-  document.getElementById('linkBtn').classList.toggle('active',!!status.g106Link);
-  document.getElementById('g106Status').textContent=status.g106Connected?((status.radioProfile==='AUTO'?'XIEGU':status.radioProfile)+' OK'):'OFFLINE';
-  const rp=document.getElementById('radioProfileSelect');if(rp)rp.value=status.radioProfile||'AUTO';
-  document.getElementById('g106Setting').textContent=(status.g106Link?'LINK ON':'LINK OFF')+' / P3 / 19200 >';
-  const count=Number(status.workingCount)||0;
-  const pos=Number(status.workingPosition);
-  let label=(count>0?((pos>=0?pos+1:0)+'/'+count):'0/0');
-  if(status.scanActive)label=(Number(status.scanDirection)<0?'<< ':'>> ')+label;
-  document.getElementById('workingPos').textContent=label;
-  document.getElementById('scanPrevBtn').classList.toggle('active',!!status.scanActive&&Number(status.scanDirection)<0);
-  document.getElementById('scanNextBtn').classList.toggle('active',!!status.scanActive&&Number(status.scanDirection)>0);
-  document.getElementById('operateLine1').textContent=status.operateLine1||'';
-  document.getElementById('operateLine2').textContent=status.operateLine2||'';
-  const memoryInfo=document.getElementById('operateMemoryInfo');
-  const editableSdMemory=status.workingSource==='SD MEMORIES'&&!status.vfoContextActive&&!!status.memoryActive&&Number(status.workingPosition)>=0;
-  if(memoryInfo){memoryInfo.style.cursor=editableSdMemory?'pointer':'default';memoryInfo.title=editableSdMemory?'Edit this SD memory':''}
-  document.getElementById('headerSource').textContent=sourceLabel(status.workingSource);
-  applyWebTheme(Number(status.themeIndex));
-  const bs=document.getElementById('brightnessSelect');if(bs)bs.value=String(status.brightnessPercent||100);
-  const ds=document.getElementById('scanDwellSelect');if(ds)ds.value=String(status.scanDwellSeconds||2);
-  const ab=document.getElementById('audioOpenBtn');if(ab)ab.textContent=(status.muted?'MUTED':('AF '+String(status.volume??50)))+' / '+String(status.rxFrontEnd||'NONE');
-  updateAudioPanel();
-}
-async function loadStatus(){try{let r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error(await r.text());status=await r.json();document.getElementById('net').textContent=status.ip||status.apIp||'NO NETWORK';document.getElementById('wifiSetting').textContent=status.wifiDetail||status.wifiStatus||'DISCONNECTED';const host=document.getElementById('wifiHost');if(host&&!host.matches(':focus'))host.value=status.hostname||'';const ssid=document.getElementById('wifiSsid');if(ssid&&!ssid.matches(':focus')&&!ssid.value)ssid.value=status.savedSsid||'';const mdns=document.getElementById('wifiMdns');if(mdns)mdns.textContent=status.mdnsAddress?'Address: http://'+status.mdnsAddress+'/':'';const ap=document.getElementById('wifiApBtn');if(ap){ap.textContent=status.wifiApRunning?'STOP AP':'START AP';ap.classList.toggle('active',!!status.wifiApRunning)}updateRadioControls();applySharedWorkingState();const msg=document.getElementById('radioMsg');if(msg&&msg.textContent==='STATUS UNAVAILABLE')msg.textContent=''}catch(e){const msg=document.getElementById('radioMsg');if(msg)msg.textContent='STATUS UNAVAILABLE'}}
-function parseFrequency(s){s=String(s||'').trim();if(!s)return 0;if(s.includes('.')){let p=s.split('.').filter(x=>x.length);if(p.length===2&&p[0].length<=2)return Number(p[0])*1000000+Number((p[1]+'000000').slice(0,6));let n=Number(p.join(''));return Number.isFinite(n)?n:0}if(!/^\d+$/.test(s))return 0;if(s.length<=8)return Number(s)*Math.pow(10,8-s.length);return Number(s)}
-async function postJson(url,body={}){let r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let t=await r.text();if(!r.ok)throw Error(t||('HTTP '+r.status));return t}
-async function stepMemory(direction){try{await postJson('/api/radio/step',{direction});await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
-async function scanMemory(direction){try{await postJson('/api/radio/scan',{direction});await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
-async function setFrequency(){try{let hz=parseFrequency(document.getElementById('radioFreq').value);if(!hz)throw Error('Invalid frequency');wheelPendingHz=null;await postJson('/api/radio/frequency',{frequencyHz:hz});freqEditing=false;document.getElementById('radioMsg').textContent='Frequency set';await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
-async function setMode(mode){try{await postJson('/api/radio/mode',{mode});document.getElementById('radioMsg').textContent='Mode '+mode;await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
-async function vfoButton(){try{await postJson('/api/radio/vfo');await loadStatus()}catch(e){document.getElementById('radioMsg').textContent=e.message}}
-async function toggleLink(){try{await postJson('/api/radio/link',{enabled:!status.g106Link});await loadStatus()}catch(e){alert(e.message)}}
-async function syncRadio(){try{await postJson('/api/radio/sync');await loadStatus()}catch(e){alert(e.message)}}
-async function setRadioProfileWeb(profile){try{await postJson('/api/radio/profile',{profile});await loadStatus()}catch(e){alert(e.message)}}
-async function setBrightnessWeb(percent){try{await postJson('/api/config/brightness',{percent});await loadStatus()}catch(e){alert(e.message)}}
-async function scanWifi(){const box=document.getElementById('wifiNetworks');box.innerHTML='SCANNING...';try{let r=await fetch('/api/wifi/scan',{cache:'no-store'});if(!r.ok)throw Error(await r.text());let nets=await r.json();box.innerHTML=nets.length?nets.map(n=>`<button type="button" onclick="chooseWifi(decodeURIComponent('${encodeURIComponent(n.ssid)}'))">${esc(n.ssid)} ${n.rssi} dBm${n.open?' OPEN':''}</button>`).join(''):'NO NETWORKS FOUND'}catch(e){box.textContent=e.message}}
-function chooseWifi(ssid){document.getElementById('wifiSsid').value=ssid;document.getElementById('wifiPassword').focus()}
-async function connectWifi(){let ssid=document.getElementById('wifiSsid').value.trim();let password=document.getElementById('wifiPassword').value;if(!ssid){alert('Enter or select an SSID');return}try{await postJson('/api/wifi/connect',{ssid,password});document.getElementById('wifiPassword').value='';await loadStatus()}catch(e){alert(e.message)}}
-async function forgetWifi(){if(!confirm('Forget the saved Wi-Fi network?'))return;try{await postJson('/api/wifi/forget',{});document.getElementById('wifiSsid').value='';document.getElementById('wifiPassword').value='';await loadStatus()}catch(e){alert(e.message)}}
-async function toggleWifiAp(){try{await postJson('/api/wifi/ap',{enabled:!status.wifiApRunning});await loadStatus()}catch(e){alert(e.message)}}
-async function saveWifiHost(){let hostname=document.getElementById('wifiHost').value.trim();try{await postJson('/api/wifi/hostname',{hostname});await loadStatus()}catch(e){alert(e.message)}}
-async function setScanDwellWeb(seconds){try{await postJson('/api/config/scan-dwell',{seconds});await loadStatus()}catch(e){alert(e.message)}}
-function exportMemories(){window.location.href='/api/memories/export'}
-async function importMemories(mode){
-  const input=document.getElementById('memoryImportFile');
-  const file=input.files&&input.files[0];
-  if(!file){alert('Choose a memories.json file first');return}
-  if(mode==='replace'&&!confirm('Replace the entire current memory database? A validated backup will be retained on the SD card.'))return;
-  const form=new FormData();form.append('file',file,file.name);
-  showWaiting(mode==='append'?'Appending memories...':'Replacing memory database...');
-  try{
-    const endpoint=mode==='append'?'/api/memories/import/append':'/api/memories/import/replace';
-    const response=await fetch(endpoint,{method:'POST',body:form});
-    const message=await response.text();
-    if(!response.ok)throw Error(message||('HTTP '+response.status));
-    input.value='';workingSignature='';
-    await Promise.all([loadMemories(),loadStatus()]);
-    alert(message);
-  }catch(e){alert(e.message)}finally{hideWaiting()}
-}
-function showAudioSettings(){hideG106Settings();const p=document.getElementById('audioPanel');if(!p)return;p.classList.add('active');updateAudioPanel()}
-function hideAudioSettings(){document.getElementById('audioPanel').classList.remove('active')}
-function updateAudioPanel(){
-  const v=document.getElementById('audioVolume');if(!v)return;
-  v.value=String(status.volume??50);document.getElementById('audioVolumeValue').textContent=String(status.volume??50);
-  const m=document.getElementById('audioMuteBtn');m.textContent=status.muted?'MUTED':'MUTE';m.classList.toggle('active',!!status.muted);
-  const fe=String(status.rxFrontEnd||'NONE');
-  document.getElementById('frontEndBar').innerHTML=['ATT','NONE','PRE'].map(x=>`<button class="${fe===x?'active':''}" onclick='setFrontEndWeb(${JSON.stringify(x)})'>${x}</button>`).join('');
-}
-function previewAudioWeb(){document.getElementById('audioVolumeValue').textContent=document.getElementById('audioVolume').value}
-async function saveAudioWeb(){try{await postJson('/api/config/audio',{volume:Number(document.getElementById('audioVolume').value),muted:!!status.muted,frontEnd:String(status.rxFrontEnd||'NONE')});await loadStatus()}catch(e){alert(e.message)}}
-async function toggleMuteWeb(){status.muted=!status.muted;await saveAudioWeb()}
-async function setFrontEndWeb(frontEnd){status.rxFrontEnd=frontEnd;updateAudioPanel();await saveAudioWeb()}
-function showG106Settings(){hideAudioSettings();document.getElementById('g106Panel').classList.add('active')}
-function hideG106Settings(){document.getElementById('g106Panel').classList.remove('active')}
-function applySharedWorkingState(){
-  const serverTags=Array.isArray(status.activeTags)?status.activeTags:[];
-  const serverLogic=status.filterLogic==='OR'?'OR':'AND';
-  const sig=(status.workingSource||'')+'|'+serverLogic+'|'+serverTags.join(',')+'|'+String(status.workingCount??0)+'|'+String(!!status.workingOverflow);
-  if(sig!==workingSignature){
-    workingSignature=sig;
-    selectedTags=[...serverTags];
-    filterLogic=serverLogic;
-    renderTagCloud();
-    loadWorkingList();
-  }
-
-  // SOURCE is also a live view of the same shared model. If the CYD changes
-  // source while this page is open, refresh the source cards/statuses.
-  const sourceSig=(status.workingSource||'')+'|'+String(status.workingCount??0);
-  if(currentScreen==='sources' && sourceSig!==sourceScreenSignature){
-    sourceScreenSignature=sourceSig;
-    loadSources(false);
-  }
-}
-async function setSharedFilter(tags,logic){
-  try{
-    await postJson('/api/memory/filter',{tags,logic});
-    workingSignature='';
-    await loadStatus();
-  }catch(e){
-    alert(e.message);
-    workingSignature='';
-    await loadStatus();
-  }
-}
-const potaBands=['160M','80M','60M','40M','30M','20M','17M','15M','12M','10M'];
-const potaModes=['SSB','CW','AM'];
-const potaRegions=['US','CANADA','EUROPE','ASIA','OCEANIA','LATAM','AFRICA','OTHER'];
-const sotaBands=potaBands;
-const sotaModes=potaModes;
-const sotaRegions=potaRegions;
-let selectedPotaBands=[];
-let selectedPotaModes=[];
-let selectedPotaRegions=[];
-let selectedSotaBands=[];
-let selectedSotaModes=[];
-let selectedSotaRegions=[];
-async function loadSources(showWait=false){
-  if(showWait)showWaiting('Loading source status...');
-  try{
-    let r=await fetch('/api/sources',{cache:'no-store'});
-    if(!r.ok)throw Error(await r.text());
-    sourceState=await r.json();
-    sourceScreenSignature=(sourceState.activeSource||'')+'|'+String(
-      sourceState.activeSource==='POTA'?sourceState.potaCount:
-      sourceState.activeSource==='SOTA'?sourceState.sotaCount:(status.workingCount??0)
-    );
-    document.getElementById('sourceSdState').textContent=sourceState.activeSource==='SD MEMORIES'?'ACTIVE >':'LOAD >';
-    let p=sourceState.activeSource==='POTA'?'ACTIVE >':(sourceState.potaCount>0&&!sourceState.potaOverflow?'CACHED >':'LIVE SPOTS >');
-    document.getElementById('sourcePotaState').textContent=p;
-    selectedPotaBands=csvSelections(sourceState.potaBands);
-    selectedPotaModes=csvSelections(sourceState.potaModes);
-    selectedPotaRegions=csvSelections(sourceState.potaRegions);
-    renderPotaFilters();
-    document.getElementById('potaRefresh').value=String(sourceState.potaRefreshMinutes??5);
-    let age=sourceState.potaCacheValid?formatAge(sourceState.potaLastRefreshAgeSeconds):'';
-    let next=(sourceState.potaRefreshMinutes>0&&sourceState.potaNextRefreshSeconds>0)?(' · next '+formatAge(sourceState.potaNextRefreshSeconds)):'';
-    document.getElementById('potaStatus').textContent=(sourceState.potaStatus||'No POTA snapshot loaded')+(age?' · refreshed '+age+' ago':'')+next;
-    document.getElementById('usePotaBtn').style.display=(sourceState.potaCount>0&&!sourceState.potaOverflow)?'inline-block':'none';
-    document.getElementById('sourceSotaState').textContent=sourceState.activeSource==='SOTA'?'ACTIVE >':(sourceState.sotaCacheValid?'CACHED >':'LIVE SPOTS >');
-    selectedSotaBands=csvSelections(sourceState.sotaBands);selectedSotaModes=csvSelections(sourceState.sotaModes);selectedSotaRegions=csvSelections(sourceState.sotaRegions);
-    renderSotaFilters();document.getElementById('sotaRefresh').value=String(sourceState.sotaRefreshMinutes??5);
-    let sage=sourceState.sotaCacheValid?formatAge(sourceState.sotaLastRefreshAgeSeconds):'';
-    let snext=(sourceState.sotaRefreshMinutes>0&&sourceState.sotaNextRefreshSeconds>0)?(' · next '+formatAge(sourceState.sotaNextRefreshSeconds)):'';
-    document.getElementById('sotaStatus').textContent=(sourceState.sotaStatus||'No SOTA snapshot loaded')+(sage?' · refreshed '+sage+' ago':'')+snext;
-    document.getElementById('useSotaBtn').style.display=(sourceState.sotaCount>0&&!sourceState.sotaOverflow)?'inline-block':'none';
-    const panel=sourcePanelIntent||(sourceState.activeSource==='POTA'?'pota':(sourceState.activeSource==='SOTA'?'sota':''));
-    showSourcePanel(panel);
-  }catch(e){document.getElementById('potaStatus').textContent=e.message}finally{if(showWait)hideWaiting()}
-}
-function showSourcePanel(kind){
-  document.getElementById('potaPanel').classList.toggle('active',kind==='pota');
-  document.getElementById('sotaPanel').classList.toggle('active',kind==='sota');
-}
-async function togglePotaPanel(){sourcePanelIntent='pota';showSourcePanel('pota');await loadSources(true);if(!sourceState.potaCacheValid)await refreshPota(false)}
-async function selectSdSource(){showWaiting('Loading SD memories...');try{sourcePanelIntent='';await postJson('/api/source/sd');workingSignature='';await Promise.all([loadStatus(),loadSources(),loadWorkingList()]);showSourcePanel('');hideWaiting();showScreen('mem')}catch(e){hideWaiting();alert(e.message)}}
-function csvSelections(value){let s=String(value||'ALL').toUpperCase();return s==='ALL'||!s?[]:s.split(',').map(x=>x.trim()).filter(Boolean)}
-function filterButton(label,selected,kind){return `<button class="${selected.includes(label)?'selected':''}" onclick="togglePotaFilter('${kind}','${label}')">${label}</button>`}
-function renderPotaFilters(){
-  document.getElementById('potaBands').innerHTML=potaBands.map(x=>filterButton(x,selectedPotaBands,'band')).join('');
-  document.getElementById('potaModes').innerHTML=potaModes.map(x=>filterButton(x,selectedPotaModes,'mode')).join('');
-  document.getElementById('potaRegions').innerHTML=potaRegions.map(x=>filterButton(x,selectedPotaRegions,'region')).join('');
-}
-let potaFilterTimer=0;
-function togglePotaFilter(kind,value){
-  let target=kind==='band'?selectedPotaBands:(kind==='mode'?selectedPotaModes:selectedPotaRegions);
-  let i=target.indexOf(value);if(i>=0)target.splice(i,1);else target.push(value);renderPotaFilters();
-  clearTimeout(potaFilterTimer);potaFilterTimer=setTimeout(async()=>{await setPotaFilters();await loadSources();},120);
-}
-
-async function setPotaFilters(){await postJson('/api/source/pota/filters',{bands:selectedPotaBands,modes:selectedPotaModes,regions:selectedPotaRegions})}
-function formatAge(sec){sec=Number(sec||0);if(sec<60)return sec+'s';let m=Math.floor(sec/60);return m<60?m+'m':Math.floor(m/60)+'h'}
-async function setPotaRefresh(){let minutes=Number(document.getElementById('potaRefresh').value);await postJson('/api/source/pota/refresh',{minutes,refresh:false});await loadSources()}
-async function refreshPota(showWait=true){if(showWait)showWaiting('Refreshing POTA snapshot...');try{document.getElementById('potaStatus').textContent='Fetching complete pota.app snapshot...';await setPotaFilters();let minutes=Number(document.getElementById('potaRefresh').value);let r=await fetch('/api/source/pota/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({minutes,refresh:true})});let t=await r.text();if(!r.ok)throw Error(t||('HTTP '+r.status));workingSignature='';await Promise.all([loadStatus(),loadSources(),loadWorkingList()])}catch(e){document.getElementById('potaStatus').textContent=e.message;await loadSources()}finally{if(showWait)hideWaiting()}}
-async function useCachedPota(){if(Number(sourceState.potaCount||0)<=0){document.getElementById('potaStatus').textContent='0 spots match these filters — adjust the selections';return}showWaiting('Loading matching POTA spots...');try{await postJson('/api/source/pota/use');workingSignature='';await Promise.all([loadStatus(),loadSources(),loadWorkingList()]);showSourcePanel('pota');hideWaiting();showScreen('mem')}catch(e){hideWaiting();alert(e.message)}}
-async function toggleSotaPanel(){sourcePanelIntent='sota';showSourcePanel('sota');await loadSources(true);if(!sourceState.sotaCacheValid)await refreshSota(false)}
-function renderSotaFilters(){
-  document.getElementById('sotaBands').innerHTML=sotaBands.map(x=>`<button class="${selectedSotaBands.includes(x)?'selected':''}" onclick="toggleSotaFilter('band','${x}')">${x}</button>`).join('');
-  document.getElementById('sotaModes').innerHTML=sotaModes.map(x=>`<button class="${selectedSotaModes.includes(x)?'selected':''}" onclick="toggleSotaFilter('mode','${x}')">${x}</button>`).join('');
-  document.getElementById('sotaRegions').innerHTML=sotaRegions.map(x=>`<button class="${selectedSotaRegions.includes(x)?'selected':''}" onclick="toggleSotaFilter('region','${x}')">${x}</button>`).join('');
-}
-let sotaFilterTimer=0;
-function toggleSotaFilter(kind,value){let target=kind==='band'?selectedSotaBands:(kind==='mode'?selectedSotaModes:selectedSotaRegions);let i=target.indexOf(value);if(i>=0)target.splice(i,1);else target.push(value);renderSotaFilters();clearTimeout(sotaFilterTimer);sotaFilterTimer=setTimeout(async()=>{await setSotaFilters();await loadSources()},120)}
-async function setSotaFilters(){await postJson('/api/source/sota/filters',{bands:selectedSotaBands,modes:selectedSotaModes,regions:selectedSotaRegions})}
-async function setSotaRefresh(){let minutes=Number(document.getElementById('sotaRefresh').value);await postJson('/api/source/sota/refresh',{minutes,refresh:false});await loadSources()}
-async function refreshSota(showWait=true){if(showWait)showWaiting('Refreshing SOTA snapshot...');try{await setSotaFilters();let minutes=Number(document.getElementById('sotaRefresh').value);let r=await fetch('/api/source/sota/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({minutes,refresh:true})});let t=await r.text();if(!r.ok)throw Error(t||('HTTP '+r.status));await loadSources()}catch(e){document.getElementById('sotaStatus').textContent=e.message;await loadSources()}finally{if(showWait)hideWaiting()}}
-async function fetchSota(){await refreshSota(true)}
-async function useCachedSota(){if(Number(sourceState.sotaCount||0)<=0){document.getElementById('sotaStatus').textContent='0 spots match these filters — adjust the selections';return}showWaiting('Loading matching SOTA spots...');try{await postJson('/api/source/sota/use');workingSignature='';await Promise.all([loadStatus(),loadSources(),loadWorkingList()]);hideWaiting();showScreen('mem')}catch(e){hideWaiting();alert(e.message)}}
-function normalizeTags(s){return String(s||'').replace(/[,;]/g,' ').split(/\s+/).map(x=>x.trim()).filter(Boolean).map(x=>x.startsWith('#')?x.toUpperCase():('#'+x.toUpperCase()))}
-function naturalTagSort(a,b){let A=a.replace(/^#/,'').toUpperCase(),B=b.replace(/^#/,'').toUpperCase();let ma=A.match(/^(\d+)/),mb=B.match(/^(\d+)/);if(ma&&mb){let d=Number(ma[1])-Number(mb[1]);if(d)return d}if(ma&&!mb)return -1;if(!ma&&mb)return 1;return A.localeCompare(B,undefined,{numeric:true,sensitivity:'base'})}
-function allTags(){let s=new Set();memories.forEach(m=>normalizeTags(m.tags).forEach(t=>s.add(t)));return [...s].sort(naturalTagSort)}
-function renderTagCloud(){let tags=allTags();document.getElementById('tagcloud').innerHTML=tags.length?tags.map(t=>`<button class="${selectedTags.includes(t)?'selected':''}" onclick='toggleTag(${JSON.stringify(t)})'>${esc(t)}</button>`).join(''):'<span class="note">No tags yet</span>';document.getElementById('logicBtn').textContent=filterLogic}
-function toggleTag(t){let next=selectedTags.includes(t)?selectedTags.filter(x=>x!==t):[...selectedTags,t];setSharedFilter(next,filterLogic)}
-function clearTags(){setSharedFilter([],filterLogic)}
-function toggleLogic(){setSharedFilter(selectedTags,filterLogic==='AND'?'OR':'AND')}
-function passes(m){if(!selectedTags.length)return true;let own=normalizeTags(m.tags);return filterLogic==='AND'?selectedTags.every(t=>own.includes(t)):selectedTags.some(t=>own.includes(t))}
-async function loadMemories(showWait=false){if(showWait)showWaiting('Refreshing memories...');try{let r=await fetch('/api/memories',{cache:'no-store'});if(!r.ok)throw Error(await r.text());memories=await r.json();renderTagCloud();await loadWorkingList()}finally{if(showWait)hideWaiting()}}
-async function loadWorkingList(showWait=false){if(showWait)showWaiting('Loading list...');try{let r=await fetch('/api/working',{cache:'no-store'});if(!r.ok)throw Error(await r.text());workingItems=await r.json();renderMemories()}catch(e){document.getElementById('memories').innerHTML='<div class="empty">Working list unavailable</div>'}finally{if(showWait)hideWaiting()}}
-function workingRow(m){
-  const external=m.kind==='pota'||m.kind==='sota';
-  const click=external?`workingRowClick(${m.position})`:`memoryRowClick(${m.id})`;
-  const dbl=external?`workingRowDouble(event,${m.position})`:`memoryRowDouble(event,${m.id})`;
-  return `<div class="memrow" onclick="${click}" ondblclick="${dbl}"><div class="memname">${esc(m.name||'(unnamed)')}</div><div class="memfreq">${fmtHz(m.frequencyHz)}</div><div class="memmode">${esc(m.mode)}</div><div class="memtags">${esc(m.tags||'')}</div></div>`
-}
-function memoryRowClick(id){clearTimeout(memoryClickTimer);memoryClickTimer=setTimeout(()=>openEditor(id),260)}
-function memoryRowDouble(event,id){event.preventDefault();clearTimeout(memoryClickTimer);tuneMemoryToRadio(id)}
-function workingRowClick(position){clearTimeout(memoryClickTimer);memoryClickTimer=setTimeout(()=>tuneWorking(position),260)}
-function workingRowDouble(event,position){event.preventDefault();clearTimeout(memoryClickTimer);tuneWorking(position)}
-async function tuneMemoryToRadio(id){try{await postJson('/api/memory/tune',{id});showScreen('operate');workingSignature='';await loadStatus()}catch(e){alert(e.message)}}
-function renderMemories(){let view=workingItems;document.getElementById('memories').innerHTML=view.length?view.map(workingRow).join(''):'<div class="empty">No entries in working list</div>';let source=status.workingSource||'SD MEMORIES';document.getElementById('memmsg').textContent=`${source}: ${view.length}`;let external=source==='POTA'||source==='SOTA';document.getElementById('tagcloud').style.display=external?'none':'flex';document.getElementById('logicBtn').style.display=external?'none':'inline-block';document.querySelectorAll('#memBrowser .toolbar button').forEach((b,i)=>{if(i<2)b.style.display=external?'none':'inline-block'})}
-async function tuneWorking(position){try{await postJson('/api/working/tune',{position});showScreen('operate');workingSignature='';await loadStatus()}catch(e){alert(e.message)}}
-function editorModeOptions(mode){return modes.map(x=>`<option ${x===mode?'selected':''}>${x}</option>`).join('')}
-function openEditor(id){let m=memories.find(x=>x.id===id);if(!m)return;editorReturnScreen='mem';editing={...m};showEditor()}
-async function openActiveSdMemory(){
-  if(status.workingSource!=='SD MEMORIES'||status.vfoContextActive||!status.memoryActive)return;
-  const pos=Number(status.workingPosition);
-  if(!Number.isInteger(pos)||pos<0)return;
-  let item=workingItems.find(x=>Number(x.position)===pos)||workingItems[pos];
-  if(!item||!item.id)return;
-  let m=memories.find(x=>Number(x.id)===Number(item.id));
-  if(!m){await loadMemories();m=memories.find(x=>Number(x.id)===Number(item.id))}
-  if(!m)return;
-  showScreen('mem');editorReturnScreen='operate';editing={...m};showEditor();
-}
-function newMemory(){editorReturnScreen='mem';editing={id:0,frequencyHz:status.frequencyHz||0,mode:status.mode||'USB',name:'',tags:selectedTags.join(' '),notes:''};showEditor()}
-function newMemoryFromRadio(){const hz=Number(status.frequencyHz||0);if(!hz){document.getElementById('radioMsg').textContent='No active radio frequency available';return}const mode=status.mode||'USB';showScreen('mem');editorReturnScreen='operate';editing={id:0,frequencyHz:hz,mode,name:'',tags:'',notes:''};showEditor()}
-function showEditor(){document.getElementById('memBrowser').style.display='none';document.getElementById('memEditor').classList.add('active');document.getElementById('e-name').value=editing.name||'';document.getElementById('e-freq').value=editing.frequencyHz||0;document.getElementById('e-mode').innerHTML=editorModeOptions(editing.mode||'USB');document.getElementById('e-tags').value=editing.tags||'';document.getElementById('e-notes').value=editing.notes||'';document.getElementById('deleteBtn').style.display=editing.id?'inline-block':'none';document.getElementById('tuneBtn').style.display=editing.id?'inline-block':'none';setTimeout(()=>document.getElementById('e-name').focus(),0)}
-function cancelEditor(showBrowser=true){const destination=editorReturnScreen;editing=null;document.getElementById('memEditor').classList.remove('active');document.getElementById('memBrowser').style.display='block';editorReturnScreen='mem';if(destination==='operate'&&showBrowser){showScreen('operate');return}if(showBrowser)renderMemories()}
-async function saveEditing(){if(!editing)return;let body={id:editing.id,frequencyHz:Number(document.getElementById('e-freq').value),mode:document.getElementById('e-mode').value,name:document.getElementById('e-name').value,tags:document.getElementById('e-tags').value,notes:document.getElementById('e-notes').value};let r=await fetch('/api/memory/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let t=await r.text();if(!r.ok){alert(t);return}cancelEditor(false);await loadMemories()}
-async function tuneEditing(){if(!editing||!editing.id)return;try{await postJson('/api/memory/tune',{id:editing.id});cancelEditor(false);showScreen('operate');workingSignature='';await loadStatus()}catch(e){alert(e.message)}}
-async function deleteEditing(){if(!editing||!editing.id)return;if(!confirm('Delete this memory?'))return;let r=await fetch('/api/memory/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:editing.id})});let t=await r.text();if(!r.ok){alert(t);return}cancelEditor(false);await loadMemories()}
-async function reloadAll(){await Promise.all([loadStatus(),loadMemories()])}
-document.getElementById('radioFreq').addEventListener('focus',()=>freqEditing=true);document.getElementById('radioFreq').addEventListener('blur',()=>freqEditing=false);document.getElementById('radioFreq').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();setFrequency()}});
-showScreen('operate');reloadAll();setInterval(loadStatus,1200);
-</script></body></html>)HTML";
-
-} // namespace
-
 NbdWeb::NbdWeb(NbdUi& ui, G106Controller& g106) : ui_(ui), g106_(g106) {}
 
 void NbdWeb::begin() {
   server_.on("/", HTTP_GET, [this]() { handleRoot(); });
+  server_.on("/app.css", HTTP_GET, [this]() { handleAppCss(); });
+  server_.on("/app.js", HTTP_GET, [this]() { handleAppJs(); });
+  server_.on("/brand_about.png", HTTP_GET, [this]() { handleBrandAbout(); });
   server_.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
   server_.on("/api/memories", HTTP_GET, [this]() { handleMemories(); });
   server_.on("/api/working", HTTP_GET, [this]() { handleWorkingList(); });
   server_.on("/api/memory/save", HTTP_POST, [this]() { handleSaveMemory(); });
   server_.on("/api/memory/delete", HTTP_POST, [this]() { handleDeleteMemory(); });
   server_.on("/api/memories/export", HTTP_GET, [this]() { handleMemoryExport(); });
+  server_.on("/api/memories/template", HTTP_GET, [this]() { handleMemoryTemplate(); });
   server_.on("/api/memories/import/replace", HTTP_POST,
              [this]() { handleMemoryImport(false); },
              [this]() { handleMemoryUpload(); });
@@ -511,6 +41,7 @@ void NbdWeb::begin() {
   server_.on("/api/working/tune", HTTP_POST, [this]() { handleTuneWorking(); });
   server_.on("/api/radio/step", HTTP_POST, [this]() { handleRadioStep(); });
   server_.on("/api/radio/scan", HTTP_POST, [this]() { handleRadioScan(); });
+  server_.on("/api/radio/scan/stop", HTTP_POST, [this]() { handleRadioScanStop(); });
   server_.on("/api/sources", HTTP_GET, [this]() { handleSources(); });
   server_.on("/api/source/sd", HTTP_POST, [this]() { handleSourceSd(); });
   server_.on("/api/source/pota/filters", HTTP_POST, [this]() { handleSourcePotaFilters(); });
@@ -533,6 +64,9 @@ void NbdWeb::begin() {
   server_.onNotFound([this]() { handleNotFound(); });
   server_.begin();
   started_ = true;
+#ifdef NBD_HEADLESS_S3
+  startWebSocket();
+#endif
   Serial.println("[web] HTTP server listening on port 80");
 }
 
@@ -540,24 +74,62 @@ void NbdWeb::tick() {
   if (ui_.webServerEnabled() && !started_) {
     server_.begin();
     started_ = true;
+#ifdef NBD_HEADLESS_S3
+    startWebSocket();
+#endif
     Serial.println("[web] HTTP server started on port 80");
   } else if (!ui_.webServerEnabled() && started_) {
+#ifdef NBD_HEADLESS_S3
+    stopWebSocket();
+#endif
     server_.stop();
     started_ = false;
     Serial.println("[web] HTTP server stopped");
     return;
   }
 
-  if (started_) server_.handleClient();
+  if (started_) {
+    server_.handleClient();
+#ifdef NBD_HEADLESS_S3
+    if (wsStarted_) {
+      ws_.loop();
+      pushWebSocketStateIfChanged();
+    }
+#endif
+  }
+}
+
+void NbdWeb::sendWebAsset(const char* contentType, const uint8_t* data, size_t length) {
+  // App source lives in webapp/. The build-generated payload is gzip-compressed
+  // binary data in flash; backend C++ contains no HTML/CSS/JavaScript source.
+  server_.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  server_.sendHeader("Pragma", "no-cache");
+  server_.sendHeader("Expires", "0");
+  server_.sendHeader("Content-Encoding", "gzip");
+  server_.send_P(200, contentType, reinterpret_cast<PGM_P>(data), length);
 }
 
 void NbdWeb::handleRoot() {
-  server_.send_P(200, "text/html; charset=utf-8", WEB_PAGE);
+  sendWebAsset("text/html; charset=utf-8", web_assets::INDEX_HTML_GZ, web_assets::INDEX_HTML_GZ_LEN);
 }
 
-void NbdWeb::handleStatus() {
+void NbdWeb::handleAppCss() {
+  sendWebAsset("text/css; charset=utf-8", web_assets::APP_CSS_GZ, web_assets::APP_CSS_GZ_LEN);
+}
+
+void NbdWeb::handleAppJs() {
+  sendWebAsset("application/javascript; charset=utf-8", web_assets::APP_JS_GZ, web_assets::APP_JS_GZ_LEN);
+}
+
+void NbdWeb::handleBrandAbout() {
+  sendWebAsset("image/png", web_assets::BRAND_ABOUT_GZ, web_assets::BRAND_ABOUT_GZ_LEN);
+}
+
+String NbdWeb::buildStatusJson() {
   const AppState& s = ui_.appState();
   JsonDocument doc;
+  doc["firmware"] = NBD106_VERSION;
+  doc["firmwareNote"] = NBD106_VERSION_NOTE;
   doc["frequencyHz"] = s.frequencyHz;
   doc["mode"] = modeLabel(s.mode);
   doc["vfo"] = s.activeVfo == 0 ? "VFO A" : "VFO B";
@@ -576,6 +148,7 @@ void NbdWeb::handleStatus() {
 
   doc["workingSource"] = ui_.workingSourceName();
   doc["filterLogic"] = ui_.tagFilterOr() ? "OR" : "AND";
+  doc["favoriteFilter"] = ui_.favoriteFilter();
   JsonArray activeTags = doc["activeTags"].to<JsonArray>();
   for (const String& tag : ui_.activeTags()) {
     activeTags.add(String("#") + tag);
@@ -605,8 +178,195 @@ void NbdWeb::handleStatus() {
 
   String out;
   serializeJson(doc, out);
-  server_.send(200, "application/json", out);
+  return out;
 }
+
+void NbdWeb::handleStatus() {
+  server_.send(200, "application/json", buildStatusJson());
+}
+
+#ifdef NBD_HEADLESS_S3
+String NbdWeb::wrapWebSocketState(const String& stateJson, bool snapshot) {
+  const uint32_t seq = ++wsStateSeq_;
+  String out;
+  out.reserve(stateJson.length() + 96);
+  out = "{\"type\":\"state\",\"seq\":";
+  out += String(seq);
+  out += ",\"snapshot\":";
+  out += snapshot ? "true" : "false";
+  out += ",\"state\":";
+  out += stateJson;
+  out += '}';
+  return out;
+}
+
+void NbdWeb::sendWebSocketHello(uint8_t client) {
+  String hello = String("{\"type\":\"hello\",\"protocol\":\"mempuck-ws\",\"version\":2,\"firmware\":\"") +
+                 NBD106_VERSION + "\",\"radio\":\"G106\"}";
+  ws_.sendTXT(client, hello);
+}
+
+void NbdWeb::sendWebSocketState(uint8_t client) {
+  String state = buildStatusJson();
+  lastWsStateJson_ = state;
+  String message = wrapWebSocketState(state, true);
+  ws_.sendTXT(client, message);
+}
+
+void NbdWeb::sendWebSocketAck(uint8_t client, uint32_t id, const String& command) {
+  JsonDocument response;
+  response["type"] = "ack";
+  response["id"] = id;
+  response["cmd"] = command;
+  response["ok"] = true;
+  String out;
+  serializeJson(response, out);
+  ws_.sendTXT(client, out);
+}
+
+void NbdWeb::sendWebSocketError(uint8_t client, uint32_t id, const String& command, const String& message) {
+  JsonDocument response;
+  response["type"] = "ack";
+  response["id"] = id;
+  response["cmd"] = command;
+  response["ok"] = false;
+  response["message"] = message;
+  String out;
+  serializeJson(response, out);
+  ws_.sendTXT(client, out);
+}
+
+void NbdWeb::handleWebSocketEvent(uint8_t client, WStype_t type, uint8_t* payload, size_t length) {
+  switch (type) {
+    case WStype_CONNECTED:
+      Serial.printf("[web] WS client %u connected\n", static_cast<unsigned>(client));
+      sendWebSocketHello(client);
+      sendWebSocketState(client);
+      break;
+    case WStype_TEXT: {
+      String message;
+      message.reserve(length);
+      for (size_t i = 0; i < length; ++i) message += static_cast<char>(payload[i]);
+      JsonDocument doc;
+      if (deserializeJson(doc, message)) {
+        sendWebSocketError(client, 0, "", "invalid json");
+        break;
+      }
+
+      const uint32_t id = doc["id"] | 0U;
+      const String command = String(doc["cmd"] | "");
+      JsonObjectConst args = doc["args"].as<JsonObjectConst>();
+      if (String(doc["type"] | "") != "cmd" || id == 0 || command.length() == 0) {
+        sendWebSocketError(client, id, command, "type=cmd, id, and cmd are required");
+        break;
+      }
+
+      if (command == "system.ping") {
+        // Application-level heartbeat. This is intentionally lightweight and
+        // has no side effects; the ACK proves the browser->S3->browser path.
+      } else if (command == "radio.frequency") {
+        const uint32_t hz = args["frequencyHz"] | 0U;
+        if (!ui_.webSetFrequency(hz)) {
+          sendWebSocketError(client, id, command, "G106 HF frequency must be 550000-30000000 Hz");
+          sendWebSocketState(client);
+          break;
+        }
+      } else if (command == "radio.mode") {
+        G106Mode mode;
+        if (!parseMode(args["mode"] | "", mode)) {
+          sendWebSocketError(client, id, command, "unsupported mode");
+          break;
+        }
+        ui_.webSetMode(mode);
+      } else if (command == "radio.vfo") {
+        ui_.webVfoButtonPressed();
+      } else if (command == "radio.step") {
+        const int direction = args["direction"] | 0;
+        if (direction != -1 && direction != 1) {
+          sendWebSocketError(client, id, command, "direction must be -1 or 1");
+          break;
+        }
+        ui_.webStepWorkingMemory(direction);
+      } else if (command == "radio.scan") {
+        const int direction = args["direction"] | 0;
+        if (direction != -1 && direction != 1) {
+          sendWebSocketError(client, id, command, "direction must be -1 or 1");
+          break;
+        }
+        ui_.webStartScan(direction);
+      } else if (command == "scan.stop") {
+        ui_.webStopScan();
+      } else if (command == "audio.set") {
+        const int volume = args["volume"] | 50;
+        if (volume < 0 || volume > 100) {
+          sendWebSocketError(client, id, command, "volume must be 0-100");
+          break;
+        }
+        String frontEndText = String(args["frontEnd"] | "NONE");
+        frontEndText.toUpperCase();
+        RxFrontEnd frontEnd = RxFrontEnd::NONE;
+        if (frontEndText == "ATT") frontEnd = RxFrontEnd::ATT;
+        else if (frontEndText == "PRE") frontEnd = RxFrontEnd::PRE;
+        else if (frontEndText != "NONE") {
+          sendWebSocketError(client, id, command, "frontEnd must be ATT, NONE, or PRE");
+          break;
+        }
+        ui_.webSetAudio(volume, args["muted"] | false, frontEnd);
+      } else {
+        sendWebSocketError(client, id, command, "unsupported command");
+        break;
+      }
+
+      sendWebSocketAck(client, id, command);
+      if (command != "system.ping") {
+        Serial.printf("[web] WS client %u cmd=%s id=%lu ack\n",
+                      static_cast<unsigned>(client), command.c_str(), static_cast<unsigned long>(id));
+      }
+      break;
+    }
+    case WStype_DISCONNECTED:
+      Serial.printf("[web] WS client %u disconnected\n", static_cast<unsigned>(client));
+      break;
+    default:
+      break;
+  }
+}
+
+void NbdWeb::startWebSocket() {
+  if (wsStarted_) return;
+  ws_.begin();
+  ws_.onEvent([this](uint8_t client, WStype_t type, uint8_t* payload, size_t length) {
+    handleWebSocketEvent(client, type, payload, length);
+  });
+  ws_.enableHeartbeat(15000, 3000, 2);
+  wsStarted_ = true;
+  lastWsStateJson_ = "";
+  lastWsStateCheckMs_ = 0;
+  wsStateSeq_ = 0;
+  Serial.println("[web] WebSocket state channel listening on port 81");
+}
+
+void NbdWeb::stopWebSocket() {
+  if (!wsStarted_) return;
+  ws_.close();
+  wsStarted_ = false;
+  lastWsStateJson_ = "";
+  Serial.println("[web] WebSocket state channel stopped");
+}
+
+void NbdWeb::pushWebSocketStateIfChanged() {
+  if (!wsStarted_ || ws_.connectedClients() <= 0) return;
+  const uint32_t now = millis();
+  if (static_cast<uint32_t>(now - lastWsStateCheckMs_) < 50U) return;
+  lastWsStateCheckMs_ = now;
+
+  String state = buildStatusJson();
+  if (state == lastWsStateJson_) return;
+  lastWsStateJson_ = state;
+  String message = wrapWebSocketState(state, false);
+  ws_.broadcastTXT(message);
+}
+#endif
 
 String NbdWeb::jsonEscape(const char* text) {
   String out;
@@ -657,7 +417,8 @@ void NbdWeb::handleMemories() {
     item += ",\"name\":\"" + jsonEscape(m->name) + "\"";
     item += ",\"tags\":\"" + jsonEscape(m->tags) + "\"";
     item += ",\"notes\":\"" + jsonEscape(m->notes) + "\"";
-    item += ",\"favorite\":" + String(m->favorite ? "true" : "false") + "}";
+    item += ",\"favorite\":" + String(m->favorite ? "true" : "false");
+    item += ",\"skip\":" + String(m->skip ? "true" : "false") + "}";
     server_.sendContent(item);
   }
   server_.sendContent("]");
@@ -722,7 +483,8 @@ void NbdWeb::handleWorkingList() {
       item += ",\"name\":\"" + jsonEscape(mem->name) + "\"";
       item += ",\"tags\":\"" + jsonEscape(mem->tags) + "\"";
       item += ",\"notes\":\"" + jsonEscape(mem->notes) + "\"";
-      item += ",\"favorite\":" + String(mem->favorite ? "true" : "false") + "}";
+      item += ",\"favorite\":" + String(mem->favorite ? "true" : "false");
+      item += ",\"skip\":" + String(mem->skip ? "true" : "false") + "}";
       server_.sendContent(item);
     }
   }
@@ -783,6 +545,7 @@ void NbdWeb::handleSaveMemory() {
   strlcpy(m.tags, doc["tags"] | "", sizeof(m.tags));
   strlcpy(m.notes, doc["notes"] | "", sizeof(m.notes));
   m.favorite = doc["favorite"] | false;
+  m.skip = doc["skip"] | false;
 
   MemoryStore& store = ui_.memoryStore();
   bool ok = false;
@@ -793,6 +556,12 @@ void NbdWeb::handleSaveMemory() {
     if (index < 0) {
       server_.send(404, "text/plain", "Memory ID not found");
       return;
+    }
+    // Backward-compatible update: an older client that does not know about
+    // the schema-v3 skip flag must not silently clear it.
+    if (!doc["skip"].is<bool>()) {
+      const Memory* existing = store.get(static_cast<size_t>(index));
+      if (existing) m.skip = existing->skip;
     }
     ok = store.update(static_cast<size_t>(index), m);
   }
@@ -844,11 +613,49 @@ void NbdWeb::handleMemoryExport() {
   server_.send(200, "application/json", json);
 }
 
+void NbdWeb::handleMemoryTemplate() {
+  JsonDocument doc;
+  doc["schema"] = MemoryStore::SCHEMA_VERSION;
+  doc["packName"] = "MY FREQUENCY PACK";
+  doc["nextId"] = 3;
+  JsonArray records = doc["memories"].to<JsonArray>();
+
+  JsonObject first = records.add<JsonObject>();
+  first["id"] = 1;
+  first["frequencyHz"] = 7074000;
+  first["mode"] = "USB-D";
+  first["name"] = "40M FT8";
+  first["tags"] = "#40M #FT8";
+  first["notes"] = "Example entry - edit or replace before importing";
+  first["favorite"] = false;
+  first["skip"] = false;
+
+  JsonObject second = records.add<JsonObject>();
+  second["id"] = 2;
+  second["frequencyHz"] = 14230000;
+  second["mode"] = "USB";
+  second["name"] = "20M SSTV";
+  second["tags"] = "#20M #SSTV";
+  second["notes"] = "Modes: LSB, LSB-D, USB, USB-D, AM, CW, CWR, NFM";
+  second["favorite"] = false;
+  second["skip"] = false;
+
+  String json;
+  serializeJsonPretty(doc, json);
+  server_.sendHeader("Content-Disposition",
+                     "attachment; filename=mempuck-frequency-pack-template.json");
+  server_.sendHeader("Cache-Control", "no-store");
+  server_.send(200, "application/json", json);
+}
+
 void NbdWeb::handleMemoryUpload() {
   HTTPUpload& upload = server_.upload();
   if (upload.status == UPLOAD_FILE_START) {
     memoryUploadBuffer_ = "";
     memoryUploadTooLarge_ = false;
+    Serial.printf("[web] memory upload start file=%s declared=%u\n",
+                  upload.filename.c_str(),
+                  static_cast<unsigned>(upload.totalSize));
     if (upload.totalSize > 0 && upload.totalSize <= MAX_MEMORY_UPLOAD_BYTES) {
       memoryUploadBuffer_.reserve(upload.totalSize + 1);
     }
@@ -860,6 +667,10 @@ void NbdWeb::handleMemoryUpload() {
       return;
     }
     memoryUploadBuffer_.concat(reinterpret_cast<const char*>(upload.buf), upload.currentSize);
+  } else if (upload.status == UPLOAD_FILE_END) {
+    Serial.printf("[web] memory upload complete file=%s bytes=%u\n",
+                  upload.filename.c_str(),
+                  static_cast<unsigned>(memoryUploadBuffer_.length()));
   } else if (upload.status == UPLOAD_FILE_ABORTED) {
     memoryUploadTooLarge_ = true;
     memoryUploadBuffer_ = "";
@@ -885,7 +696,10 @@ void NbdWeb::handleMemoryImport(bool appendMode) {
                                                 imported, skipped, error);
   memoryUploadBuffer_ = "";
   if (!ok) {
-    server_.send(400, "text/plain", error.length() ? error : "Import failed");
+    const String reason = error.length() ? error : "Import failed";
+    Serial.printf("[web] memory import mode=%s FAILED: %s\n",
+                  appendMode ? "append" : "replace", reason.c_str());
+    server_.send(400, "text/plain", reason);
     return;
   }
 
@@ -894,7 +708,8 @@ void NbdWeb::handleMemoryImport(bool appendMode) {
   if (appendMode) {
     message = String("Append complete: ") + imported + " added, " + skipped + " skipped.";
   } else {
-    message = String("Replacement complete: ") + imported + " memories loaded.";
+    message = String("Replacement complete: ") + imported + " memories loaded, " +
+              skipped + " duplicate frequencies skipped.";
   }
   Serial.printf("[web] memory import mode=%s imported=%u skipped=%u\n",
                 appendMode ? "append" : "replace",
@@ -914,11 +729,10 @@ void NbdWeb::handleRadioFrequency() {
     return;
   }
   const uint32_t hz = doc["frequencyHz"] | 0U;
-  if (hz == 0) {
-    server_.send(400, "text/plain", "Frequency must be greater than zero");
+  if (!ui_.webSetFrequency(hz)) {
+    server_.send(400, "text/plain", "G106 HF frequency must be 550000-30000000 Hz");
     return;
   }
-  ui_.webSetFrequency(hz);
   server_.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1004,12 +818,14 @@ void NbdWeb::handleMemoryFilter() {
     server_.send(400, "text/plain", "logic must be AND or OR");
     return;
   }
+  const bool favoriteOnly = doc["favorite"] | false;
 
-  ui_.webSetMemoryFilter(tags, logic == "OR");
+  ui_.webSetMemoryFilter(tags, logic == "OR", favoriteOnly);
 
   JsonDocument response;
   response["ok"] = true;
   response["logic"] = ui_.tagFilterOr() ? "OR" : "AND";
+  response["favorite"] = ui_.favoriteFilter();
   JsonArray responseTags = response["tags"].to<JsonArray>();
   for (const String& tag : ui_.activeTags()) {
     responseTags.add(String("#") + tag);
@@ -1112,6 +928,11 @@ void NbdWeb::handleRadioScan() {
   }
 
   ui_.webStartScan(direction);
+  server_.send(200, "application/json", "{\"ok\":true}");
+}
+
+void NbdWeb::handleRadioScanStop() {
+  ui_.webStopScan();
   server_.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1289,12 +1110,14 @@ void NbdWeb::handleConfigScanDwell() {
   if (!server_.hasArg("plain")) { server_.send(400, "text/plain", "Missing JSON body"); return; }
   JsonDocument doc;
   if (deserializeJson(doc, server_.arg("plain"))) { server_.send(400, "text/plain", "Invalid JSON"); return; }
-  const int seconds = doc["seconds"] | 0;
-  if (seconds != 1 && seconds != 2 && seconds != 5 && seconds != 10) {
-    server_.send(400, "text/plain", "Scan dwell must be 1, 2, 5, or 10 seconds");
+  const float seconds = doc["seconds"] | 0.0f;
+  const int milliseconds = static_cast<int>(seconds * 1000.0f + 0.5f);
+  if (milliseconds != 250 && milliseconds != 500 && milliseconds != 1000 &&
+      milliseconds != 2000 && milliseconds != 5000 && milliseconds != 10000) {
+    server_.send(400, "text/plain", "Scan dwell must be 0.25, 0.5, 1, 2, 5, or 10 seconds");
     return;
   }
-  ui_.webSetScanDwellSeconds(static_cast<uint8_t>(seconds));
+  ui_.webSetScanDwellSeconds(static_cast<float>(milliseconds) / 1000.0f);
   server_.send(200, "application/json", "{\"ok\":true}");
 }
 

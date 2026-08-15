@@ -13,7 +13,11 @@
 TFT_eSPI tft = TFT_eSPI();
 
 nbd::NbdTouch touchscreen;
+#if defined(NBD_HEADLESS_S3)
+nbd::G106Controller g106(Serial1);
+#else
 nbd::G106Controller g106(Serial2);
+#endif
 nbd::NbdUi ui(tft, touchscreen, g106);
 nbd::NbdWeb web(ui, g106);
 
@@ -21,6 +25,37 @@ void setup() {
   Serial.begin(115200);
   delay(250);
 
+#if defined(NBD_HEADLESS_S3)
+  Serial.println();
+  Serial.printf("MemPuck headless bootstrap v%s\n", NBD106_VERSION);
+  Serial.println("Target: Seeed Studio XIAO ESP32-S3");
+  Serial.println("Hardware: headless + SPI SD + Xiegu CAT");
+  Serial.printf("G106 UART: RX=D7(%d) TX=D6(%d) %lu 8N1\n",
+                nbd::board::G106_RX,
+                nbd::board::G106_TX,
+                static_cast<unsigned long>(nbd::board::G106_BAUD));
+  Serial.printf("SD SPI: CS=D3(%d) SCK=D8(%d) MISO=D9(%d) MOSI=D10(%d)\n",
+                nbd::board::SD_CS, nbd::board::SD_SCLK,
+                nbd::board::SD_MISO, nbd::board::SD_MOSI);
+
+  Serial1.begin(
+    nbd::board::G106_BAUD,
+    SERIAL_8N1,
+    nbd::board::G106_RX,
+    nbd::board::G106_TX
+  );
+  g106.begin();
+  g106.setLinkEnabled(true);
+  Serial.println("[G106] CAT baseline: address 0x70, 19200 8N1");
+
+  ui.begin();
+  // This hardware build is for the G106; establish that profile on fresh NVS
+  // while retaining the production browser/profile controls unchanged.
+  ui.setRadioProfile(nbd::RadioModel::G106);
+  web.begin();
+
+  Serial.println("[headless] MemPuck services started");
+#else
   Serial.println();
   Serial.printf("NBD106 UI bootstrap v%s\n", NBD106_VERSION);
   Serial.println("Target: ESP32-2432S028R / CYD");
@@ -136,6 +171,7 @@ void setup() {
 
   ui.begin();
   web.begin();
+#endif
 }
 
 void loop() {

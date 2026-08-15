@@ -13,7 +13,8 @@ namespace nbd {
 // The touchscreen and future web interface both operate on this same store.
 class MemoryStore {
 public:
-  static constexpr uint16_t SCHEMA_VERSION = 2;
+  static constexpr uint16_t SCHEMA_VERSION = 3;
+  static constexpr uint16_t MIN_READABLE_SCHEMA_VERSION = 2;
   static constexpr const char* DIRECTORY = "/nbd106";
   static constexpr const char* DATABASE_PATH = "/nbd106/memories.json";
 
@@ -50,6 +51,7 @@ private:
   uint32_t nextId_ = 1;
   bool storageReady_ = false;
   bool databaseError_ = false;
+  uint16_t loadedSchema_ = SCHEMA_VERSION;
 
   void loadDefaults();
   bool mountSd();

@@ -39,7 +39,7 @@ public:
   const MemoryStore& memoryStore() const { return memoryStore_; }
   const AppState& appState() const { return state_; }
   void webMemoryStoreChanged();
-  void webSetFrequency(uint32_t hz);
+  bool webSetFrequency(uint32_t hz);
   void webSetMode(G106Mode mode);
   void webVfoButtonPressed();
   void webSetG106Link(bool enabled);
@@ -50,6 +50,7 @@ public:
   // exact filters; the browser does not maintain an independent tag session.
   const std::vector<String>& activeTags() const { return activeTags_; }
   bool tagFilterOr() const { return tagFilterOr_; }
+  bool favoriteFilter() const { return favoriteOnly_; }
   const std::vector<String>& knownTags() const { return knownTags_; }
   size_t workingListCount() const;
   bool workingSourceIsPota() const;
@@ -58,10 +59,11 @@ public:
   bool workingMemoryOverflow() const { return workingOverflow_; }
   String workingSourceName() const;
   int workingPosition() const;
-  void webSetMemoryFilter(const std::vector<String>& tags, bool useOr);
+  void webSetMemoryFilter(const std::vector<String>& tags, bool useOr, bool favoriteOnly);
   void webTuneMemory(int dbIndex);
   void webStepWorkingMemory(int direction);
   void webStartScan(int direction);
+  void webStopScan();
   void webTuneWorkingPosition(int position);
 
   // Shared source controls for browser/CYD.
@@ -137,8 +139,8 @@ public:
   bool webSetHostName(const String& hostName, String& error);
   void webSetAudio(int volume, bool muted, RxFrontEnd frontEnd);
 
-  uint8_t scanDwellSeconds() const { return scanDwellSeconds_; }
-  void webSetScanDwellSeconds(uint8_t seconds);
+  float scanDwellSeconds() const { return static_cast<float>(scanDwellMs_) / 1000.0f; }
+  void webSetScanDwellSeconds(float seconds);
 
 private:
   enum class Screen : uint8_t {
@@ -226,6 +228,7 @@ private:
   std::vector<String> knownTags_;
   int tagPage_ = 0;
   bool tagFilterOr_ = false;  // false=AND, true=OR
+  bool favoriteOnly_ = false; // browser LIST FAV filter; shared working set follows it
 
   struct TagChip {
     int index = -1;
@@ -249,7 +252,25 @@ private:
   bool scanActive_ = false;
   int scanDirection_ = 0;
   uint32_t scanNextAt_ = 0;
-  uint8_t scanDwellSeconds_ = 2;
+  uint16_t scanDwellMs_ = 2000;
+  uint32_t workingRecallGuardUntil_ = 0;
+  static constexpr uint32_t WORKING_RECALL_GUARD_MS = 500;
+
+  // Web/RIG commands update the UI optimistically before the G106 has had
+  // time to return the new state.  A poll reply for the previous state can
+  // therefore arrive after the command and must not be published back to the
+  // client as though the radio had reverted.  Keep the commanded target
+  // authoritative for a short confirmation window, ending early as soon as
+  // matching CAT readback arrives.
+  bool rigFrequencyGuardActive_ = false;
+  uint32_t rigFrequencyTargetHz_ = 0;
+  uint32_t rigFrequencyGuardUntil_ = 0;
+  bool rigModeGuardActive_ = false;
+  G106Mode rigModeTarget_ = G106Mode::USB;
+  uint32_t rigModeGuardUntil_ = 0;
+  static constexpr uint32_t RIG_FREQUENCY_GUARD_MS = 750;
+  static constexpr uint32_t RIG_MODE_GUARD_MS = 1500;
+
   static constexpr uint32_t LONG_PRESS_MS = 650;
 
   bool wasTouched_ = false;
@@ -385,6 +406,7 @@ private:
   void applyBrightness();
   void setBrightness(uint8_t percent, bool persist = true);
   void setScanDwellSeconds(uint8_t seconds, bool persist = true);
+  void setScanDwellMilliseconds(uint16_t milliseconds, bool persist = true);
 
   void beginWiFi();
   void wifiTick();
@@ -425,6 +447,7 @@ private:
   bool memoryHasTag(const Memory& memory, const String& tag) const;
   int workingPositionForDbIndex(int dbIndex) const;
   void stepWorkingMemory(int direction);
+  bool stepWorkingMemoryForScan(int direction);
   void startScan(int direction);
   void stopScan();
   void openMemoryEditorForCurrent();

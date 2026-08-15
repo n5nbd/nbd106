@@ -12,6 +12,12 @@ public:
   void begin();
   void tick();
 
+  static constexpr uint32_t HF_RX_MIN_HZ = 550000UL;
+  static constexpr uint32_t HF_RX_MAX_HZ = 30000000UL;
+  static bool frequencySupported(uint32_t hz) {
+    return hz >= HF_RX_MIN_HZ && hz <= HF_RX_MAX_HZ;
+  }
+
   void selectVfo(uint8_t index);
   void requestFrequency();
   void setFrequency(uint32_t hz);
@@ -48,6 +54,11 @@ public:
   uint32_t modeRevision() const { return modeRevision_; }
   uint32_t afGainRevision() const { return afGainRevision_; }
   uint32_t frontEndRevision() const { return frontEndRevision_; }
+
+  // A memory/source scan must not advance while the current tune is still
+  // waiting to leave the coalescing CAT queue, or a later memory can replace
+  // an unsent frequency/mode command at very short dwell values.
+  bool tuneWritePending() const { return pendingFrequencyWrite_ || pendingModeWrite_; }
 
   void setLinkEnabled(bool enabled);
   bool linkEnabled() const { return linkEnabled_; }

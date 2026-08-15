@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MemPuck G106</title>
+<link rel="stylesheet" href="/app.css?v=021">
+</head>
+<body><div class="wrap">
+<header class="box app-header">
+  <div class="app-header-row">
+    <div><div class="brand">MemPuck</div><div class="app-model">G106</div></div>
+    <div class="app-header-state"><div id="receiverState">G106 · CONNECTING</div><div class="sub" id="net"></div><div class="sub" id="headerSource">SD CARD</div></div>
+  </div>
+  <nav class="nav app-tabs" aria-label="MemPuck screens">
+    <button id="nav-operate" onclick="showScreen('operate')">RIG</button>
+    <button id="nav-mem" onclick="showScreen('mem')">LIST</button>
+    <button id="nav-sources" onclick="showScreen('sources')">SRC</button>
+    <button id="nav-settings" onclick="showScreen('settings')">CFG</button>
+  </nav>
+</header>
+
+<div id="operate" class="screen">
+  <section class="box rig-panel app-rig">
+    <div class="frequency-title"><span></span><b>FREQUENCY</b><span></span></div>
+    <div class="freq-wheels" id="freqWheels" aria-label="Frequency tuning controls"></div>
+    <button id="directEntryBtn" class="rig-direct" onclick="showDirectEntry()">DIRECT ENTRY</button>
+    <div class="modebar" id="modebar"></div>
+    <div class="rig-info" id="operateMemoryInfo" ondblclick="openRigInfoEditor(event)">
+      <div class="rig-info-top"><div class="memname" id="operateLine1">VFO A</div><div class="rig-position" id="workingPos">VFO A</div></div>
+      <div class="sub rig-info-detail" id="operateLine2">Working frequency</div>
+    </div>
+    <div class="operate-buttons rig-five"><button id="scanPrevBtn" onclick="rigLargeStep(-1)">&lt;&lt;</button><button id="stepPrevBtn" onclick="rigSmallStep(-1)">&lt;</button><button id="vfoBtn" onclick="vfoButton()">VFO A</button><button id="stepNextBtn" onclick="rigSmallStep(1)">&gt;</button><button id="scanNextBtn" onclick="rigLargeStep(1)">&gt;&gt;</button></div>
+    <div class="rig-audio"><b>VOL</b><input id="rigVolume" type="range" min="0" max="100" step="1" oninput="previewRigVolume()" onchange="saveRigVolume()"><span class="value" id="rigVolumeValue">50</span></div>
+    <div class="rig-front" id="rigFrontEndBar"></div>
+    <div class="rig-hint" id="rigStepHint">VFO steps: &lt; &gt; 1 kHz &middot; &lt;&lt; &gt;&gt; 10 kHz</div>
+    <div class="rig-message" id="radioMsg" role="status" aria-live="polite"></div>
+  </section>
+</div>
+
+<div id="mem" class="screen">
+  <div id="memBrowser" class="app-list">
+    <section class="box app-list-filter">
+      <div class="app-list-head">
+        <div>
+          <div class="app-list-source" id="listSourceLabel">SD CARD</div>
+          <div class="section-title" id="listFilterTitle">MEMORY FILTER</div>
+        </div>
+        <div class="app-list-count" id="memmsg">0 / 0</div>
+      </div>
+      <div class="tagcloud app-list-tags" id="tagcloud"></div>
+    </section>
+    <div class="list app-memory-list" id="memories"></div>
+    <div class="app-list-help">TAP A MEMORY FOR DETAILS · DOUBLE-TAP TO LOAD IN MEM MODE</div>
+  </div>
+
+  <div id="memEditor" class="editor app-memory-editor" role="dialog" aria-modal="true" aria-label="Memory editor">
+    <div class="box app-memory-editor-box">
+      <div class="head app-editor-head"><div><div class="app-list-source">LIST</div><div class="section-title" style="margin:0">MEMORY EDITOR</div></div><div class="spacer"></div><button type="button" aria-label="Close memory editor" title="Close" onclick="cancelEditor()">X</button></div>
+      <div class="editor-grid app-editor-grid" style="margin-top:12px">
+        <div class="field"><label>NAME</label><input id="e-name" maxlength="23"></div>
+        <div class="field"><label>FREQUENCY Hz</label><input id="e-freq" inputmode="numeric"></div>
+        <div class="field"><label>MODE</label><select id="e-mode"></select></div>
+      </div>
+      <div class="field"><label>TAGS</label><input id="e-tags" maxlength="39"></div>
+      <div class="field"><label>NOTES</label><textarea id="e-notes" maxlength="111"></textarea></div>
+      <div class="app-editor-flags"><button id="e-fav" type="button" onclick="toggleEditingFavorite()">FAV</button><button id="e-skip" type="button" onclick="toggleEditingSkip()">SKIP</button></div>
+      <div class="actions app-editor-actions"><button onclick="cancelEditor()">CANCEL</button><button id="tuneBtn" onclick="tuneEditing()">TUNE</button><button id="deleteBtn" class="danger" onclick="deleteEditing()">DELETE</button><button class="primary" onclick="saveEditing()">SAVE</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="sources" class="screen">
+  <div class="app-source">
+    <section class="box app-source-home">
+      <div class="app-list-source">SRC</div>
+      <div class="section-title">FREQUENCY SOURCES</div>
+      <div class="app-source-card" onclick="selectSdSource()">
+        <div><div class="app-source-name">SD MEMORIES</div><div class="app-source-desc">Saved memories on the MemPuck SD card</div></div>
+        <div class="app-source-state" id="sourceSdState">LOAD &gt;</div>
+      </div>
+      <div class="app-source-card" onclick="togglePotaPanel()">
+        <div><div class="app-source-name">POTA</div><div class="app-source-desc">Live Parks on the Air spots</div></div>
+        <div class="app-source-state" id="sourcePotaState">LIVE SPOTS &gt;</div>
+      </div>
+      <div class="app-source-card" onclick="toggleSotaPanel()">
+        <div><div class="app-source-name">SOTA</div><div class="app-source-desc">Live Summits on the Air spots</div></div>
+        <div class="app-source-state" id="sourceSotaState">LIVE SPOTS &gt;</div>
+      </div>
+      <div class="app-source-card" onclick="togglePackPanel()">
+        <div><div class="app-source-name">FREQUENCY PACKS</div><div class="app-source-desc">Import, export, or download a pack template</div></div>
+        <div class="app-source-state" id="sourcePackState">TOOLS &gt;</div>
+      </div>
+      <div class="app-source-help">CHOOSE WHAT FILLS LIST · MANAGE SAVED FREQUENCIES WITH PACK TOOLS</div>
+    </section>
+
+    <section id="potaPanel" class="g106-panel box app-source-detail">
+      <div class="app-source-detail-head"><div><div class="app-list-source">LIVE SOURCE</div><div class="section-title">POTA</div></div><button type="button" onclick="closeSourcePanel()">CLOSE</button></div>
+      <div class="app-source-filter-head"><b>FILTERS</b><button type="button" onclick="clearPotaFilters()">CLEAR</button></div>
+      <div class="field"><label>BANDS</label><div class="tagcloud app-source-filters" id="potaBands"></div></div>
+      <div class="field"><label>MODES</label><div class="tagcloud app-source-filters" id="potaModes"></div></div>
+      <div class="field"><label>REGIONS</label><div class="tagcloud app-source-filters" id="potaRegions"></div></div>
+      <div class="app-source-refresh"><div class="field"><label>REFRESH</label><select id="potaRefresh" onchange="setPotaRefresh()"><option value="0">MANUAL</option><option value="5">5 MIN</option><option value="10">10 MIN</option><option value="15">15 MIN</option><option value="30">30 MIN</option><option value="60">60 MIN</option></select></div><div class="app-source-count" id="potaCount">0 MATCHES</div></div>
+      <div class="app-source-actions"><button onclick="refreshPota()">REFRESH NOW</button><button class="primary" id="usePotaBtn" onclick="useCachedPota()">LOAD MATCHES</button></div>
+      <div class="note app-source-status" id="potaStatus">No POTA snapshot loaded</div>
+    </section>
+
+    <section id="sotaPanel" class="g106-panel box app-source-detail">
+      <div class="app-source-detail-head"><div><div class="app-list-source">LIVE SOURCE</div><div class="section-title">SOTA</div></div><button type="button" onclick="closeSourcePanel()">CLOSE</button></div>
+      <div class="app-source-filter-head"><b>FILTERS</b><button type="button" onclick="clearSotaFilters()">CLEAR</button></div>
+      <div class="field"><label>BANDS</label><div class="tagcloud app-source-filters" id="sotaBands"></div></div>
+      <div class="field"><label>MODES</label><div class="tagcloud app-source-filters" id="sotaModes"></div></div>
+      <div class="field"><label>REGIONS</label><div class="tagcloud app-source-filters" id="sotaRegions"></div></div>
+      <div class="app-source-refresh"><div class="field"><label>REFRESH</label><select id="sotaRefresh" onchange="setSotaRefresh()"><option value="0">MANUAL</option><option value="5">5 MIN</option><option value="10">10 MIN</option><option value="15">15 MIN</option><option value="30">30 MIN</option><option value="60">60 MIN</option></select></div><div class="app-source-count" id="sotaCount">0 MATCHES</div></div>
+      <div class="app-source-actions"><button onclick="refreshSota()">REFRESH NOW</button><button class="primary" id="useSotaBtn" onclick="useCachedSota()">LOAD MATCHES</button></div>
+      <div class="note app-source-status" id="sotaStatus">No SOTA snapshot loaded</div>
+    </section>
+
+    <section id="packPanel" class="g106-panel box app-source-detail">
+      <div class="app-source-detail-head"><div><div class="app-list-source">SD CARD</div><div class="section-title">FREQUENCY PACKS</div></div><button type="button" onclick="closeSourcePanel()">CLOSE</button></div>
+      <div class="app-pack-intro">Packs use the same versioned JSON format as the MemPuck SD memory database. APPEND adds only new frequencies; REPLACE swaps the complete saved-memory database after validation.</div>
+      <div class="app-pack-tools">
+        <button type="button" onclick="downloadMemoryTemplate()">DOWNLOAD TEMPLATE</button>
+        <button type="button" onclick="exportMemories()">EXPORT CURRENT</button>
+      </div>
+      <div class="field app-pack-file"><label>PACK FILE</label><input id="memoryImportFile" type="file" accept=".json,application/json" onchange="inspectMemoryPack()"></div>
+      <div class="app-pack-preview" id="memoryPackStatus">NO PACK SELECTED</div>
+      <div class="app-pack-actions"><button id="packAppendBtn" class="primary" disabled onclick="importMemories('append')">IMPORT + APPEND</button><button id="packReplaceBtn" disabled onclick="importMemories('replace')">IMPORT + REPLACE</button></div>
+      <div class="note app-source-status">Current schema includes name, frequency, mode, tags, notes, FAV and SKIP. Supported G106 pack frequencies are 0.550–30.000 MHz.</div>
+    </section>
+  </div>
+</div>
+<div id="settings" class="screen">
+  <div class="box"><div class="section-title">CONFIGURATION</div>
+    <div class="settings-row"><b>Theme</b><select id="themeSelect" onchange="setTheme(Number(this.value))"><option value="0">MemPuck Amber</option><option value="1">Dark</option><option value="2">Light</option><option value="3">Red</option><option value="4">Blue</option><option value="5">Green</option></select></div>
+    <div class="settings-row"><b>Brightness</b><select id="brightnessSelect" onchange="setBrightnessWeb(Number(this.value))"><option>10</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option><option>90</option><option>100</option></select></div>
+    <div class="settings-row" style="align-items:flex-start"><b>Wi-Fi</b><div style="flex:2;min-width:260px">
+      <div class="value" id="wifiSetting" style="text-align:left;margin-bottom:7px">...</div>
+      <div class="field"><label>HOSTNAME / AP SSID</label><div class="toolbar"><input id="wifiHost" maxlength="31" autocomplete="off" style="flex:1"><button onclick="saveWifiHost()">SAVE</button></div><div class="note" id="wifiMdns"></div></div>
+      <div class="field"><label>NETWORK</label><div class="toolbar"><input id="wifiSsid" maxlength="32" autocomplete="off" placeholder="SSID" style="flex:1"><button onclick="scanWifi()">SCAN</button></div></div>
+      <div class="field"><label>PASSWORD</label><input id="wifiPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="Leave blank for open network"></div>
+      <div class="toolbar"><button class="primary" onclick="connectWifi()">SAVE & CONNECT</button><button onclick="forgetWifi()">FORGET</button><button id="wifiApBtn" onclick="toggleWifiAp()">START AP</button></div>
+      <div class="tagcloud" id="wifiNetworks" style="margin-top:7px"></div>
+    </div></div>
+    <div class="settings-row"><b>Scan Dwell Time</b><select id="scanDwellSelect" onchange="setScanDwellWeb(Number(this.value))"><option value="0.25">0.25 sec</option><option value="0.5">0.5 sec</option><option value="1">1 sec</option><option value="2">2 sec</option><option value="5">5 sec</option><option value="10">10 sec</option></select></div>
+    <div class="settings-row"><b>AF / RX Front End</b><button type="button" id="audioOpenBtn" onclick="showAudioSettings()">AF 50 / NONE</button></div>
+    <div class="settings-row" onclick="showG106Settings()" style="cursor:pointer"><b>Radio Connection</b><span class="value" id="g106Setting">P3 / 19200 &gt;</span></div>
+    <div class="settings-row"><b>Touch Calibration</b><span class="value">CYD ONLY</span></div>
+    <div class="settings-row" onclick="showScreen('about')" style="cursor:pointer"><b>About</b><span class="value">&gt;</span></div>
+  </div>
+
+  <div id="audioPanel" class="g106-panel box">
+    <div class="head"><button type="button" aria-label="Close audio settings" title="Close" onclick="hideAudioSettings()">X</button><div class="section-title" style="margin:0">AUDIO / RX FRONT END</div><div class="spacer"></div></div>
+    <div class="settings-row"><b>AF Gain</b><input id="audioVolume" type="range" min="0" max="100" step="1" oninput="previewAudioWeb()" onchange="saveAudioWeb()"><span class="value" id="audioVolumeValue"></span></div>
+    <div class="settings-row"><b>Mute</b><button id="audioMuteBtn" onclick="toggleMuteWeb()">MUTE</button></div>
+    <div class="settings-row"><b>RX Front End</b><div class="modebar" id="frontEndBar" style="width:min(430px,100%);grid-template-columns:repeat(3,1fr)"></div></div>
+  </div>
+
+  <div id="g106Panel" class="g106-panel box">
+    <div class="head"><button type="button" aria-label="Close radio settings" title="Close" onclick="hideG106Settings()">X</button><div class="section-title" style="margin:0">RADIO CONNECTION</div><div class="spacer"></div></div>
+    <div class="settings-row"><b>Radio profile</b><select id="radioProfileSelect" onchange="setRadioProfileWeb(this.value)"><option value="AUTO">Auto</option><option value="G106">G106</option><option value="G90">G90</option></select></div>
+    <div class="settings-row"><b>CAT link</b><button id="linkBtn" onclick="toggleLink()">LINK OFF</button></div>
+    <div class="settings-row"><b>Radio status</b><span class="value" id="g106Status">OFFLINE</span></div>
+    <div class="toolbar" style="margin-top:8px"><button onclick="syncRadio()">SYNC NOW</button></div>
+    <div class="note">The browser and CYD share the same CAT link state.</div>
+  </div>
+</div>
+
+<div id="about" class="screen">
+  <div class="box"><div class="head"><button type="button" aria-label="Close About" title="Close" onclick="showScreen('settings')">X</button><div class="section-title" style="margin:0">ABOUT</div></div>
+    <div style="margin-top:14px;font-weight:850;font-size:1.25rem">MemPuck</div>
+    <div class="note" style="margin-top:6px">G-Series Radio Controller</div>
+    <div class="note" style="margin-top:18px">Mark Zimmerman, N5NBD</div>
+    <div class="note">Firmware <span id="aboutFirmware">...</span> &middot; <span id="aboutVersionNote"></span></div>
+  </div>
+</div>
+</div>
+<div id="appNotice" class="app-notice" role="alert" aria-live="assertive"><div class="app-notice-title" id="appNoticeTitle">NOTICE</div><div id="appNoticeText"></div></div>
+<div id="directOverlay" class="direct-overlay" role="dialog" aria-modal="true" aria-labelledby="directTitle">
+  <div class="direct-box">
+    <div class="head"><div class="section-title" id="directTitle" style="margin:0">DIRECT ENTRY</div><div class="spacer"></div><button type="button" aria-label="Close direct entry" onclick="hideDirectEntry()">X</button></div>
+    <input id="radioFreq" inputmode="decimal" autocomplete="off" placeholder="7.074 or 07.074.000 or 07074">
+    <div class="direct-actions"><button onclick="hideDirectEntry()">CANCEL</button><button class="primary" id="directTuneBtn" onclick="setFrequency()">TUNE</button></div>
+    <div class="note" id="directMsg" style="margin-top:8px">Enter MHz with a decimal, or type display digits from the left (07074 = 7.074 MHz).</div>
+  </div>
+</div>
+<div id="waitOverlay" class="wait-overlay" aria-live="polite" aria-busy="true">
+  <div class="wait-box"><div class="wait-title">PLEASE WAIT</div><div class="wait-detail" id="waitDetail">Loading...</div></div>
+</div>
+<script src="/app.js?v=021" defer></script></body></html>

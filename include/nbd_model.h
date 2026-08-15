@@ -69,6 +69,8 @@ struct Memory {
   char tags[40] = {0};
   char notes[112] = {0};
   bool favorite = false;
+  // Scan-only exclusion. The memory remains visible and manually recallable.
+  bool skip = false;
 };
 
 struct VfoState {

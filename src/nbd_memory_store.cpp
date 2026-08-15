@@ -16,7 +16,8 @@ Memory makeMemory(uint32_t id,
                   const char* name,
                   const char* tags,
                   const char* notes,
-                  bool favorite) {
+                  bool favorite,
+                  bool skip = false) {
   Memory m{};
   m.id = id;
   m.frequencyHz = frequencyHz;
@@ -25,6 +26,7 @@ Memory makeMemory(uint32_t id,
   strlcpy(m.tags, tags ? tags : "", sizeof(m.tags));
   strlcpy(m.notes, notes ? notes : "", sizeof(m.notes));
   m.favorite = favorite;
+  m.skip = skip;
   return m;
 }
 
@@ -98,7 +100,18 @@ bool MemoryStore::begin() {
   if (loadFromPath(DATABASE_PATH)) {
     Serial.printf("[memory-db] loaded %u memories from %s schema=%u\n",
                   static_cast<unsigned>(memories_.size()), DATABASE_PATH,
-                  static_cast<unsigned>(SCHEMA_VERSION));
+                  static_cast<unsigned>(loadedSchema_));
+    if (loadedSchema_ < SCHEMA_VERSION) {
+      const uint16_t oldSchema = loadedSchema_;
+      if (save()) {
+        Serial.printf("[memory-db] migrated schema %u -> %u (skip defaults false)\n",
+                      static_cast<unsigned>(oldSchema),
+                      static_cast<unsigned>(SCHEMA_VERSION));
+      } else {
+        databaseError_ = true;
+        Serial.println("[memory-db] schema migration save failed; loaded memories remain active in RAM");
+      }
+    }
     return true;
   }
 
@@ -203,6 +216,7 @@ bool MemoryStore::save() {
   }
   // Keep the previous known-good database as a persistent recovery copy.
   // It is replaced only on the next successful save.
+  loadedSchema_ = SCHEMA_VERSION;
   return true;
 }
 
@@ -236,12 +250,21 @@ void MemoryStore::loadDefaults() {
 }
 
 bool MemoryStore::mountSd() {
+#if defined(NBD_HEADLESS_S3)
+  // Proven XIAO ESP32-S3 SPI wiring: D8/D9/D10 with D3 chip select.
+  SPI.begin(board::SD_SCLK, board::SD_MISO, board::SD_MOSI, board::SD_CS);
+  if (!SD.begin(board::SD_CS, SPI, 4000000)) {
+    Serial.println("[memory-db] SD mount failed");
+    return false;
+  }
+#else
   static SPIClass sdSpi(VSPI);
   sdSpi.begin(board::SD_SCLK, board::SD_MISO, board::SD_MOSI, board::SD_CS);
   if (!SD.begin(board::SD_CS, sdSpi, 10000000)) {
     Serial.println("[memory-db] SD mount failed");
     return false;
   }
+#endif
   if (SD.cardType() == CARD_NONE) {
     Serial.println("[memory-db] no SD card detected");
     SD.end();
@@ -267,12 +290,15 @@ bool MemoryStore::loadFromPath(const char* path) {
   }
 
   const uint16_t schema = doc["schema"] | 0;
-  if (schema != SCHEMA_VERSION) {
-    Serial.printf("[memory-db] unsupported schema in %s: %u expected=%u\n",
+  if (schema < MIN_READABLE_SCHEMA_VERSION || schema > SCHEMA_VERSION) {
+    Serial.printf("[memory-db] unsupported schema in %s: %u supported=%u..%u\n",
                   path,
-                  static_cast<unsigned>(schema), static_cast<unsigned>(SCHEMA_VERSION));
+                  static_cast<unsigned>(schema),
+                  static_cast<unsigned>(MIN_READABLE_SCHEMA_VERSION),
+                  static_cast<unsigned>(SCHEMA_VERSION));
     return false;
   }
+  loadedSchema_ = schema;
 
   JsonArray records = doc["memories"].as<JsonArray>();
   if (records.isNull()) return false;
@@ -295,6 +321,7 @@ bool MemoryStore::loadFromPath(const char* path) {
     strlcpy(m.tags, obj["tags"] | "", sizeof(m.tags));
     strlcpy(m.notes, obj["notes"] | "", sizeof(m.notes));
     m.favorite = obj["favorite"] | false;
+    m.skip = schema >= 3 ? (obj["skip"] | false) : false;
     for (const Memory& existing : loaded) {
       if (existing.frequencyHz == m.frequencyHz) {
         Serial.printf("[memory-db] duplicate frequency in %s: %lu Hz\n",
@@ -328,6 +355,7 @@ bool MemoryStore::exportJson(String& out) const {
     obj["tags"] = m.tags;
     obj["notes"] = m.notes;
     obj["favorite"] = m.favorite;
+    obj["skip"] = m.skip;
   }
   out = "";
   return serializeJsonPretty(doc, out) > 0;
@@ -349,17 +377,39 @@ bool MemoryStore::importJson(const String& json,
     return false;
   }
 
-  const uint16_t schema = doc["schema"] | 0;
-  if (schema != SCHEMA_VERSION) {
-    error = String("Unsupported schema ") + schema + "; expected " + SCHEMA_VERSION;
-    return false;
-  }
-
   JsonArrayConst records = doc["memories"].as<JsonArrayConst>();
   if (records.isNull()) {
     error = "Missing memories array";
     return false;
   }
+
+  const bool explicitSchema = !doc["schema"].isNull();
+  uint16_t schema = doc["schema"] | 0;
+  if (!explicitSchema) {
+    // Legacy MemPuck packs predate the top-level schema field. Infer the
+    // newest compatible schema only from fields that actually appear.
+    schema = 2;
+    for (JsonObjectConst obj : records) {
+      if (!obj["skip"].isNull()) {
+        schema = 3;
+        break;
+      }
+    }
+    Serial.printf("[memory-db] import legacy pack inferred schema=%u\n",
+                  static_cast<unsigned>(schema));
+  }
+  if (schema < MIN_READABLE_SCHEMA_VERSION || schema > SCHEMA_VERSION) {
+    error = String("Unsupported schema ") + schema + "; supported " +
+            MIN_READABLE_SCHEMA_VERSION + ".." + SCHEMA_VERSION;
+    return false;
+  }
+
+  Serial.printf("[memory-db] import mode=%s schema=%u records=%u\n",
+                appendMode ? "append" : "replace",
+                static_cast<unsigned>(schema),
+                static_cast<unsigned>(records.size()));
+  Serial.println("[memory-db] frequency-pack import: FAV/SKIP sanitized to false");
+  Serial.println("[memory-db] frequency-pack import: local IDs normalized; duplicate frequencies skipped");
   if (records.size() > 512) {
     error = "Import contains more than 512 memories";
     return false;
@@ -367,26 +417,33 @@ bool MemoryStore::importJson(const String& json,
 
   std::vector<Memory> uploaded;
   uploaded.reserve(records.size());
-  uint32_t highestId = 0;
-
   for (JsonObjectConst obj : records) {
     Memory m{};
     m.id = obj["id"] | 0U;
     m.frequencyHz = obj["frequencyHz"] | 0U;
+    if (m.frequencyHz < 550000UL || m.frequencyHz > 30000000UL) {
+      error = String("Import contains unsupported frequency ") + m.frequencyHz +
+              " Hz; G106 range is 550000..30000000 Hz";
+      return false;
+    }
     G106Mode parsedMode;
-    if (m.frequencyHz == 0 || !modeFromLabel(obj["mode"] | "", parsedMode)) {
-      error = "Import contains an invalid frequency or mode";
+    if (!modeFromLabel(obj["mode"] | "", parsedMode)) {
+      error = String("Import contains invalid mode '") +
+              String(obj["mode"] | "") + "'";
       return false;
     }
-    if (!appendMode && m.id == 0) {
-      error = "Replacement import contains a zero memory ID";
-      return false;
-    }
+    // Frequency-pack IDs are advisory input only. MemPuck owns local memory
+    // IDs and normalizes them during import, so malformed/duplicate AI IDs
+    // cannot corrupt edit/delete addressing.
     m.mode = parsedMode;
     strlcpy(m.name, obj["name"] | "", sizeof(m.name));
     strlcpy(m.tags, obj["tags"] | "", sizeof(m.tags));
     strlcpy(m.notes, obj["notes"] | "", sizeof(m.notes));
-    m.favorite = obj["favorite"] | false;
+    // Frequency packs describe stations/frequencies, not local user state.
+    // Imported records always begin un-favorited and included in scan.
+    // Existing memories retained by append keep their current local flags.
+    m.favorite = false;
+    m.skip = false;
 
     bool duplicateInUpload = false;
     for (const Memory& existing : uploaded) {
@@ -396,16 +453,11 @@ bool MemoryStore::importJson(const String& json,
       }
     }
     if (duplicateInUpload) {
-      if (appendMode) {
-        ++skippedCount;
-        continue;
-      }
-      error = String("Replacement import contains duplicate frequency ") + m.frequencyHz;
-      return false;
+      ++skippedCount;
+      continue;
     }
 
     uploaded.push_back(m);
-    if (m.id > highestId) highestId = m.id;
   }
 
   const auto oldMemories = memories_;
@@ -422,10 +474,15 @@ bool MemoryStore::importJson(const String& json,
       ++importedCount;
     }
   } else {
-    memories_ = std::move(uploaded);
-    nextId_ = doc["nextId"] | (highestId + 1);
-    if (nextId_ <= highestId) nextId_ = highestId + 1;
-    if (nextId_ == 0) nextId_ = 1;
+    // REPLACE means exactly the unique records in the uploaded pack. Assign
+    // fresh local IDs rather than trusting AI-generated id/nextId fields.
+    memories_.clear();
+    nextId_ = 1;
+    memories_.reserve(uploaded.size());
+    for (Memory m : uploaded) {
+      m.id = nextId_++;
+      memories_.push_back(m);
+    }
     importedCount = memories_.size();
   }
 
@@ -532,6 +589,7 @@ bool MemoryStore::writeJson(const char* path) {
     obj["tags"] = m.tags;
     obj["notes"] = m.notes;
     obj["favorite"] = m.favorite;
+    obj["skip"] = m.skip;
   }
 
   const size_t written = serializeJsonPretty(doc, file);
